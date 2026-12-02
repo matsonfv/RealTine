@@ -1,86 +1,168 @@
-import React from 'react';
-import { FlatList, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useState } from 'react';
+import {
+  ActivityIndicator,
+  FlatList,
+  Image,
+  RefreshControl,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { useRoutine } from '../contexts/RoutineContext';
-import { COLORS } from '../theme/colors';
+import { useTheme } from '../contexts/ThemeContext';
 import { calculateRealismIndex, formatMinutes, getTodayISO } from '../utils/helpers';
 import ActivityCard from '../components/ActivityCard';
 import EmptyState from '../components/EmptyState';
+import DeviationModal from '../components/DeviationModal';
+import AnimatedScreen from '../components/AnimatedScreen';
 
 export default function TodayScreen({ navigation }) {
-  const { todayBlocks, startTimer, stopTimer } = useRoutine();
+  const { todayBlocks, syncing, refreshBlocks, startTimer, stopTimer, updateBlock } = useRoutine();
+  const { colors, avatar } = useTheme();
+  const [deviationBlock, setDeviationBlock] = useState(null);
 
   const totalPlanned = todayBlocks.reduce((acc, b) => acc + (Number(b.planned_minutes) || 0), 0);
   const totalActual = todayBlocks.reduce((acc, b) => acc + (Number(b.actual_minutes) || 0), 0);
   const realism = calculateRealismIndex(todayBlocks);
 
+  async function handleStopTimer(blockId) {
+    const result = await stopTimer(blockId);
+    // Se fugiu mais de 15% do previsto, abre o modal de 1 toque para marcar o motivo
+    if (result?.divergence?.needsReason && !result.block.deviation_reason) {
+      setDeviationBlock(result.block);
+    }
+  }
+
+  async function handleSelectDeviation(blockId, reason) {
+    await updateBlock(blockId, { deviation_reason: reason });
+    setDeviationBlock(null);
+  }
+
   return (
-    <SafeAreaView style={styles.safe} edges={['top']}>
-      <View style={styles.header}>
-        <View>
-          <Text style={styles.dateLabel}>Hoje • {getTodayISO()}</Text>
-          <Text style={styles.title}>Minha Rotina</Text>
-        </View>
-        <TouchableOpacity
-          style={styles.addBtn}
-          onPress={() => navigation.navigate('CreateActivity', { mode: 'planned' })}
-        >
-          <Ionicons name="add" size={24} color={COLORS.textPrimary} />
-        </TouchableOpacity>
-      </View>
+    <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]} edges={['top']}>
+      <AnimatedScreen>
+        <View style={styles.header}>
+          <TouchableOpacity
+            style={styles.headerLeft}
+            onPress={() => navigation.navigate('Perfil')}
+          >
+            {avatar.type === 'photo' ? (
+              <Image source={{ uri: avatar.value }} style={[styles.avatarImg, { borderColor: colors.primary }]} />
+            ) : (
+              <View style={[styles.avatarIconBox, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+                <Ionicons name={avatar.value} size={24} color={colors.primary} />
+              </View>
+            )}
+            <View>
+              <Text style={[styles.dateLabel, { color: colors.textSecondary }]}>
+                Hoje • {getTodayISO()}
+              </Text>
+              <Text style={[styles.title, { color: colors.textPrimary }]}>Minha Rotina</Text>
+            </View>
+          </TouchableOpacity>
 
-      {/* Card de resumo instantaneo */}
-      <View style={styles.summaryCard}>
-        <View style={styles.metricCol}>
-          <Text style={styles.metricLabel}>Planejado</Text>
-          <Text style={[styles.metricValue, { color: COLORS.planned }]}>
-            {formatMinutes(totalPlanned)}
-          </Text>
-        </View>
-        <View style={styles.divider} />
-        <View style={styles.metricCol}>
-          <Text style={styles.metricLabel}>Realizado</Text>
-          <Text style={[styles.metricValue, { color: COLORS.primary }]}>
-            {formatMinutes(totalActual)}
-          </Text>
-        </View>
-        <View style={styles.divider} />
-        <View style={styles.metricCol}>
-          <Text style={styles.metricLabel}>Realismo</Text>
-          <Text style={[styles.metricValue, { color: COLORS.success }]}>{realism}%</Text>
-        </View>
-      </View>
+          <View style={styles.headerActions}>
+            {/* Botao manual para atualizar dados do app */}
+            <TouchableOpacity
+              style={[styles.iconBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
+              onPress={refreshBlocks}
+              disabled={syncing}
+              accessibilityLabel="Atualizar rotina"
+            >
+              {syncing ? (
+                <ActivityIndicator size="small" color={colors.primary} />
+              ) : (
+                <Ionicons name="refresh-outline" size={20} color={colors.textPrimary} />
+              )}
+            </TouchableOpacity>
 
-      {/* Listagem dinamica com FlatList e tratamento visual de lista vazia */}
-      <FlatList
-        data={todayBlocks}
-        keyExtractor={(item) => item.id}
-        contentContainerStyle={styles.listContent}
-        renderItem={({ item }) => (
-          <ActivityCard
-            item={item}
-            onPress={() => navigation.navigate('ActivityDetail', { blockId: item.id })}
-            onStartTimer={startTimer}
-            onStopTimer={stopTimer}
-          />
-        )}
-        ListEmptyComponent={
-          <EmptyState
-            icon="today-outline"
-            title="Nenhum bloco planejado hoje"
-            subtitle="Comece definindo sua primeira atividade planejada ou registre algo que já fez para comparar com sua meta."
-            actionLabel="Criar primeiro bloco"
-            onAction={() => navigation.navigate('CreateActivity', { mode: 'planned' })}
-          />
-        }
-      />
+            <TouchableOpacity
+              style={[styles.addBtn, { backgroundColor: colors.primary }]}
+              onPress={() => navigation.navigate('CreateActivity', { mode: 'planned' })}
+            >
+              <Ionicons name="add" size={24} color={colors.textPrimary} />
+            </TouchableOpacity>
+          </View>
+        </View>
+
+        {/* Card de Resumo + Barra de Indice de Realismo */}
+        <View style={[styles.summaryCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <View style={styles.metricsRow}>
+            <View style={styles.metricCol}>
+              <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>Planejado</Text>
+              <Text style={[styles.metricValue, { color: colors.planned }]}>
+                {formatMinutes(totalPlanned)}
+              </Text>
+            </View>
+            <View style={[styles.divider, { backgroundColor: colors.border }]} />
+            <View style={styles.metricCol}>
+              <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>Realizado</Text>
+              <Text style={[styles.metricValue, { color: colors.primary }]}>
+                {formatMinutes(totalActual)}
+              </Text>
+            </View>
+            <View style={[styles.divider, { backgroundColor: colors.border }]} />
+            <View style={styles.metricCol}>
+              <Text style={[styles.metricLabel, { color: colors.textSecondary }]}>Realismo</Text>
+              <Text style={[styles.metricValue, { color: colors.success }]}>{realism}%</Text>
+            </View>
+          </View>
+
+          <View style={[styles.progressTrack, { backgroundColor: colors.background }]}>
+            <View
+              style={[
+                styles.progressFill,
+                {
+                  width: `${realism}%`,
+                  backgroundColor: realism >= 75 ? colors.success : realism >= 50 ? colors.warning : colors.danger,
+                },
+              ]}
+            />
+          </View>
+        </View>
+
+        <FlatList
+          data={todayBlocks}
+          keyExtractor={(item) => item.id}
+          contentContainerStyle={styles.listContent}
+          refreshControl={
+            <RefreshControl refreshing={syncing} onRefresh={refreshBlocks} tintColor={colors.primary} />
+          }
+          renderItem={({ item }) => (
+            <ActivityCard
+              item={item}
+              onPress={() => navigation.navigate('ActivityDetail', { blockId: item.id })}
+              onStartTimer={startTimer}
+              onStopTimer={handleStopTimer}
+            />
+          )}
+          ListEmptyComponent={
+            <EmptyState
+              icon="today-outline"
+              title="Nenhum bloco planejado hoje"
+              subtitle="Crie sua primeira atividade acima ou peça à Tine no botão flutuante para montar seus blocos."
+              actionLabel="Criar primeiro bloco"
+              onAction={() => navigation.navigate('CreateActivity', { mode: 'planned' })}
+            />
+          }
+        />
+
+        <DeviationModal
+          visible={!!deviationBlock}
+          block={deviationBlock}
+          onSelectReason={handleSelectDeviation}
+          onClose={() => setDeviationBlock(null)}
+        />
+      </AnimatedScreen>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  safe: { flex: 1, backgroundColor: COLORS.background },
+  safe: { flex: 1 },
   header: {
     flexDirection: 'row',
     justifyContent: 'space-between',
@@ -89,29 +171,48 @@ const styles = StyleSheet.create({
     paddingTop: 12,
     paddingBottom: 16,
   },
-  dateLabel: { color: COLORS.textSecondary, fontSize: 13, fontWeight: '600' },
-  title: { color: COLORS.textPrimary, fontSize: 26, fontWeight: '800' },
-  addBtn: {
-    width: 44,
-    height: 44,
+  headerLeft: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  avatarImg: { width: 42, height: 42, borderRadius: 21, borderWidth: 2 },
+  avatarIconBox: {
+    width: 42,
+    height: 42,
+    borderRadius: 21,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dateLabel: { fontSize: 12, fontWeight: '600' },
+  title: { fontSize: 22, fontWeight: '800' },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  iconBtn: {
+    width: 42,
+    height: 42,
     borderRadius: 12,
-    backgroundColor: COLORS.primary,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  addBtn: {
+    width: 42,
+    height: 42,
+    borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
   },
   summaryCard: {
-    flexDirection: 'row',
-    backgroundColor: COLORS.surface,
     marginHorizontal: 20,
     marginBottom: 16,
-    paddingVertical: 14,
+    padding: 14,
     borderRadius: 14,
     borderWidth: 1,
-    borderColor: COLORS.border,
+    gap: 12,
   },
+  metricsRow: { flexDirection: 'row' },
   metricCol: { flex: 1, alignItems: 'center' },
-  metricLabel: { color: COLORS.textSecondary, fontSize: 12, marginBottom: 4 },
+  metricLabel: { fontSize: 12, marginBottom: 4 },
   metricValue: { fontSize: 16, fontWeight: '800' },
-  divider: { width: 1, backgroundColor: COLORS.border },
+  divider: { width: 1 },
+  progressTrack: { height: 6, borderRadius: 99, overflow: 'hidden' },
+  progressFill: { height: '100%', borderRadius: 99 },
   listContent: { paddingHorizontal: 20, paddingBottom: 140, flexGrow: 1 },
 });

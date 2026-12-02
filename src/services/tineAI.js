@@ -1,10 +1,10 @@
+import { DEFAULT_CATEGORIES } from '../data/defaultData';
 import { calculateRealismIndex, formatMinutes, getTodayISO } from '../utils/helpers';
 
 const GEMINI_API_KEY = process.env.EXPO_PUBLIC_GEMINI_API_KEY || '';
 const GEMINI_ENDPOINT =
   'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
 
-// Monta um resumo compacto da rotina real do usuario para a Tine responder com base em fatos
 function buildRoutineContext(blocks) {
   const today = getTodayISO();
   const todayBlocks = blocks.filter((b) => b.date === today);
@@ -25,19 +25,45 @@ function buildRoutineContext(blocks) {
 
 export async function askTine(userMessage, blocks = [], chatHistory = []) {
   if (!GEMINI_API_KEY || GEMINI_API_KEY.includes('SUA_CHAVE')) {
-    return 'Minha chave da API Gemini ainda não foi configurada no arquivo .env (EXPO_PUBLIC_GEMINI_API_KEY). Gere uma chave gratuita no Google AI Studio e reinicie o Expo com "npx expo start -c".';
+    return {
+      reply:
+        'Minha chave da API Gemini ainda não foi configurada no .env (EXPO_PUBLIC_GEMINI_API_KEY). Gere uma chave gratuita no Google AI Studio e rode "npx expo start -c".',
+      blocksToCreate: [],
+    };
   }
 
+  const validCategories = DEFAULT_CATEGORIES.map((c) => c.name).join(', ');
   const routineSummary = buildRoutineContext(blocks);
 
   const systemPrompt = `Você é a Tine, agente de IA embarcada no aplicativo RealTine.
-Seu papel: atuar como auditora de rotina pessoal — direta, empática, analítica e sem clichês motivacionais.
-Sempre responda em português do Brasil, de forma objetiva (máximo 2 parágrafos curtos ou lista enxuta).
-Use os dados reais abaixo do usuário para apontar desvios, padrões de subestimação e sugestões concretas de recalibragem:
+Seu papel: auditora de rotina pessoal — direta, empática e prática. Responda em português do Brasil.
 
+REGRA DE RESPOSTA OBRIGATÓRIA (JSON):
+Retorne SEMPRE um JSON válido neste formato exato:
+{
+  "reply": "Sua resposta objetiva ao usuário",
+  "blocksToCreate": [
+    {
+      "title": "Nome da atividade",
+      "category": "Escolha apenas entre: ${validCategories}",
+      "plannedStart": "HH:MM (ex: 14:00)",
+      "plannedMinutes": 45,
+      "actualMinutes": 0,
+      "isUnplanned": false,
+      "deviationReason": null,
+      "notes": ""
+    }
+  ]
+}
+
+REGRAS DE CRIAÇÃO:
+- Se o usuário apenas fizer uma pergunta ou pedir análise, retorne "blocksToCreate": [].
+- Se o usuário pedir para criar, agendar, adicionar ou registrar uma ou mais atividades (ex: "crie um bloco de estudo às 19h por 1h" ou "estudei 50 min em vez de 30 min porque me distraí"), preencha "blocksToCreate" corretamente e confirme na "reply" que já adicionou à aba Hoje.
+- Se não for informado um horário, estime um horário coerente no formato HH:MM.
+
+DADOS REAIS DO USUÁRIO HOJE:
 ${routineSummary}`;
 
-  // Envia apenas as ultimas 6 mensagens para manter a resposta rapida e dentro da cota gratuita
   const recentHistory = chatHistory.slice(-6).map((msg) => ({
     role: msg.sender === 'user' ? 'user' : 'model',
     parts: [{ text: msg.text }],
@@ -49,10 +75,10 @@ ${routineSummary}`;
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         system_instruction: { parts: [{ text: systemPrompt }] },
-        contents: [
-          ...recentHistory,
-          { role: 'user', parts: [{ text: userMessage }] },
-        ],
+        generationConfig: {
+          responseMimeType: 'application/json',
+        },
+        contents: [...recentHistory, { role: 'user', parts: [{ text: userMessage }] }],
       }),
     });
 
@@ -61,12 +87,23 @@ ${routineSummary}`;
       throw new Error(data?.error?.message || 'Falha na comunicação com a Gemini API.');
     }
 
-    return (
-      data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() ||
-      'Não consegui gerar uma análise agora. Tente reformular sua pergunta.'
-    );
+    const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim() || '';
+    const cleaned = rawText.replace(/^```json\s*/i, '').replace(/```$/i, '').trim();
+
+    try {
+      const parsed = JSON.parse(cleaned);
+      return {
+        reply: parsed.reply || 'Pronto! Analisei sua solicitação.',
+        blocksToCreate: Array.isArray(parsed.blocksToCreate) ? parsed.blocksToCreate : [],
+      };
+    } catch {
+      return { reply: rawText || 'Não consegui processar agora.', blocksToCreate: [] };
+    }
   } catch (error) {
     console.error('Erro na agente Tine:', error);
-    return `Tive um problema para analisar seus dados agora (${error.message}). Verifique sua conexão com a internet.`;
+    return {
+      reply: `Tive um problema para responder agora (${error.message}). Verifique sua conexão.`,
+      blocksToCreate: [],
+    };
   }
 }

@@ -2,7 +2,7 @@ import React from 'react';
 import { View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
-import { COLORS } from '../theme/colors';
+import { useTheme } from '../contexts/ThemeContext';
 import TodayScreen from '../screens/TodayScreen';
 import CompareScreen from '../screens/CompareScreen';
 import InsightsScreen from '../screens/InsightsScreen';
@@ -12,20 +12,22 @@ import TineFloatingButton from '../components/TineFloatingButton';
 const Tab = createBottomTabNavigator();
 
 export default function MainTabs({ navigation }) {
+  const { colors } = useTheme();
+
   return (
     <View style={{ flex: 1 }}>
       <Tab.Navigator
         screenOptions={({ route }) => ({
           headerShown: false,
           tabBarStyle: {
-            backgroundColor: COLORS.surface,
-            borderTopColor: COLORS.border,
+            backgroundColor: colors.surface,
+            borderTopColor: colors.border,
             height: 66,
             paddingBottom: 8,
             paddingTop: 6,
           },
-          tabBarActiveTintColor: COLORS.primary,
-          tabBarInactiveTintColor: COLORS.textSecondary,
+          tabBarActiveTintColor: colors.primary,
+          tabBarInactiveTintColor: colors.textSecondary,
           tabBarIcon: ({ color, size }) => {
             const icons = {
               Hoje: 'today-outline',
@@ -43,7 +45,6 @@ export default function MainTabs({ navigation }) {
         <Tab.Screen name="Perfil" component={ProfileScreen} />
       </Tab.Navigator>
 
-      {/* Botao flutuante da Tine sempre disponivel no canto inferior direito */}
       <TineFloatingButton onPress={() => navigation.navigate('TineChat')} />
     </View>
   );

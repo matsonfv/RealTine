@@ -1,8 +1,8 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import { useAuth } from './AuthContext';
 import { storageService } from '../services/storageService';
 import { isSupabaseConfigured, supabase } from '../services/supabaseClient';
-import { generateUUID, getTodayISO } from '../utils/helpers';
+import { generateUUID, getBlockDivergence, getTodayISO } from '../utils/helpers';
 
 const RoutineContext = createContext({});
 
@@ -11,7 +11,33 @@ export function RoutineProvider({ children }) {
   const [blocks, setBlocks] = useState([]);
   const [syncing, setSyncing] = useState(false);
 
-  // Carrega primeiro do AsyncStorage (instantaneo) e sincroniza com Supabase Realtime
+  // Funcao reutilizavel de recarregamento (usada no boot, botao Atualizar e pull-to-refresh)
+  const refreshBlocks = useCallback(async () => {
+    if (!user?.id) return;
+    setSyncing(true);
+    try {
+      if (isSupabaseConfigured && supabase) {
+        const { data, error } = await supabase
+          .from('routine_blocks')
+          .select('*')
+          .eq('user_id', user.id)
+          .order('planned_start', { ascending: true });
+
+        if (!error && data) {
+          setBlocks(data);
+          await storageService.saveBlocks(user.id, data);
+        }
+      } else {
+        const localBlocks = await storageService.loadBlocks(user.id);
+        setBlocks(localBlocks);
+      }
+    } catch (err) {
+      console.error('Erro ao atualizar blocos:', err);
+    } finally {
+      setSyncing(false);
+    }
+  }, [user?.id]);
+
   useEffect(() => {
     if (!user?.id) {
       setBlocks([]);
@@ -21,32 +47,15 @@ export function RoutineProvider({ children }) {
     let isMounted = true;
 
     async function bootstrapData() {
-      // 1. Leitura local imediata (garante funcionamento offline/reabertura rapida)
       const localBlocks = await storageService.loadBlocks(user.id);
       if (isMounted && localBlocks.length > 0) {
         setBlocks(localBlocks);
       }
-
-      // 2. Busca na nuvem para manter sincronizado entre dispositivos
-      if (isSupabaseConfigured && supabase) {
-        setSyncing(true);
-        const { data, error } = await supabase
-          .from('routine_blocks')
-          .select('*')
-          .eq('user_id', user.id)
-          .order('planned_start', { ascending: true });
-
-        if (!error && data && isMounted) {
-          setBlocks(data);
-          await storageService.saveBlocks(user.id, data);
-        }
-        if (isMounted) setSyncing(false);
-      }
+      await refreshBlocks();
     }
 
     bootstrapData();
 
-    // 3. Inscricao no Supabase Realtime (atualizacoes automaticas em tempo real)
     if (!isSupabaseConfigured || !supabase) return;
 
     const channel = supabase
@@ -82,100 +91,104 @@ export function RoutineProvider({ children }) {
       isMounted = false;
       supabase.removeChannel(channel);
     };
-  }, [user?.id]);
+  }, [user?.id, refreshBlocks]);
 
-  // Funcao auxiliar: atualiza estado local + AsyncStorage imediatamente
-  async function persistLocally(updatedList) {
-    const sorted = [...updatedList].sort((a, b) =>
-      (a.planned_start || '').localeCompare(b.planned_start || '')
-    );
-    setBlocks(sorted);
-    if (user?.id) {
-      await storageService.saveBlocks(user.id, sorted);
-    }
-  }
+  // Atualiza estado global + AsyncStorage usando callback funcional (seguro para criacoes em lote pela Tine)
+  const addBlock = useCallback(
+    async ({
+      title,
+      category = 'Estudo',
+      categoryColor = '#38BDF8',
+      date = getTodayISO(),
+      plannedStart = '08:00',
+      plannedMinutes = 30,
+      actualMinutes = 0,
+      isUnplanned = false,
+      deviationReason = null,
+      notes = '',
+    }) => {
+      if (!user?.id) return null;
 
-  // Criar novo bloco planejado ou registro manual nao planejado
-  async function addBlock({
-    title,
-    category,
-    categoryColor,
-    plannedStart = '08:00',
-    plannedMinutes = 30,
-    actualMinutes = 0,
-    isUnplanned = false,
-    deviationReason = null,
-    notes = '',
-  }) {
-    if (!user?.id) return;
+      const newBlock = {
+        id: generateUUID(),
+        user_id: user.id,
+        title: title.trim(),
+        category,
+        category_color: categoryColor,
+        date,
+        planned_start: plannedStart,
+        planned_minutes: isUnplanned ? 0 : Number(plannedMinutes) || 0,
+        actual_minutes: Number(actualMinutes) || 0,
+        status: isUnplanned ? 'unplanned' : Number(actualMinutes) > 0 ? 'completed' : 'planned',
+        timer_started_at: null,
+        deviation_reason: deviationReason,
+        notes: (notes || '').trim(),
+        updated_at: new Date().toISOString(),
+      };
 
-    const newBlock = {
-      id: generateUUID(),
-      user_id: user.id,
-      title: title.trim(),
-      category,
-      category_color: categoryColor,
-      date: getTodayISO(),
-      planned_start: plannedStart,
-      planned_minutes: isUnplanned ? 0 : Number(plannedMinutes) || 0,
-      actual_minutes: Number(actualMinutes) || 0,
-      status: isUnplanned ? 'unplanned' : Number(actualMinutes) > 0 ? 'completed' : 'planned',
-      timer_started_at: null,
-      deviation_reason: deviationReason,
-      notes: notes.trim(),
-      updated_at: new Date().toISOString(),
-    };
+      // Atualiza imediatamente a UI da Home e Espelho
+      setBlocks((prev) => {
+        const sorted = [...prev, newBlock].sort((a, b) =>
+          (a.planned_start || '').localeCompare(b.planned_start || '')
+        );
+        storageService.saveBlocks(user.id, sorted);
+        return sorted;
+      });
 
-    await persistLocally([...blocks, newBlock]);
+      if (isSupabaseConfigured && supabase) {
+        const { error } = await supabase.from('routine_blocks').insert(newBlock);
+        if (error) console.error('Erro ao inserir no Supabase:', error.message);
+      }
 
-    if (isSupabaseConfigured && supabase) {
-      const { error } = await supabase.from('routine_blocks').insert(newBlock);
-      if (error) console.error('Erro ao inserir no Supabase:', error.message);
-    }
-  }
+      return newBlock;
+    },
+    [user?.id]
+  );
 
-  // Atualizar qualquer campo de um bloco existente
-  async function updateBlock(blockId, updates) {
-    const target = blocks.find((b) => b.id === blockId);
-    if (!target) return;
+  const updateBlock = useCallback(
+    async (blockId, updates) => {
+      setBlocks((prev) => {
+        const updated = prev.map((b) =>
+          b.id === blockId ? { ...b, ...updates, updated_at: new Date().toISOString() } : b
+        );
+        updated.sort((a, b) => (a.planned_start || '').localeCompare(b.planned_start || ''));
+        if (user?.id) storageService.saveBlocks(user.id, updated);
+        return updated;
+      });
 
-    const updatedBlock = {
-      ...target,
-      ...updates,
-      updated_at: new Date().toISOString(),
-    };
+      if (user?.id && isSupabaseConfigured && supabase) {
+        const { error } = await supabase
+          .from('routine_blocks')
+          .update(updates)
+          .eq('id', blockId)
+          .eq('user_id', user.id);
+        if (error) console.error('Erro ao atualizar no Supabase:', error.message);
+      }
+    },
+    [user?.id]
+  );
 
-    const updatedList = blocks.map((b) => (b.id === blockId ? updatedBlock : b));
-    await persistLocally(updatedList);
+  const deleteBlock = useCallback(
+    async (blockId) => {
+      setBlocks((prev) => {
+        const filtered = prev.filter((b) => b.id !== blockId);
+        if (user?.id) storageService.saveBlocks(user.id, filtered);
+        return filtered;
+      });
 
-    if (isSupabaseConfigured && supabase) {
-      const { error } = await supabase
-        .from('routine_blocks')
-        .update(updates)
-        .eq('id', blockId)
-        .eq('user_id', user.id);
-      if (error) console.error('Erro ao atualizar no Supabase:', error.message);
-    }
-  }
+      if (user?.id && isSupabaseConfigured && supabase) {
+        const { error } = await supabase
+          .from('routine_blocks')
+          .delete()
+          .eq('id', blockId)
+          .eq('user_id', user.id);
+        if (error) console.error('Erro ao excluir no Supabase:', error.message);
+      }
+    },
+    [user?.id]
+  );
 
-  // Excluir bloco
-  async function deleteBlock(blockId) {
-    const updatedList = blocks.filter((b) => b.id !== blockId);
-    await persistLocally(updatedList);
-
-    if (isSupabaseConfigured && supabase) {
-      const { error } = await supabase
-        .from('routine_blocks')
-        .delete()
-        .eq('id', blockId)
-        .eq('user_id', user.id);
-      if (error) console.error('Erro ao excluir no Supabase:', error.message);
-    }
-  }
-
-  // Inicia o cronometro persistente (salva o timestamp exato para sobreviver ao fechamento do app)
   async function startTimer(blockId) {
-    // Se outro bloco ja estiver rodando, para ele primeiro
     const runningBlock = blocks.find((b) => b.status === 'running' && b.id !== blockId);
     if (runningBlock) {
       await stopTimer(runningBlock.id);
@@ -187,20 +200,26 @@ export function RoutineProvider({ children }) {
     });
   }
 
-  // Para o cronometro, soma o tempo decorrido aos minutos reais e marca como concluido
+  // Para o cronometro e retorna o bloco atualizado + se houve desvio > 15% para abrir o DeviationModal
   async function stopTimer(blockId) {
     const target = blocks.find((b) => b.id === blockId);
-    if (!target || !target.timer_started_at) return;
+    if (!target || !target.timer_started_at) return null;
 
     const elapsedMs = Date.now() - new Date(target.timer_started_at).getTime();
     const elapsedMinutes = Math.max(1, Math.round(elapsedMs / 60000));
     const totalActual = (Number(target.actual_minutes) || 0) + elapsedMinutes;
 
-    await updateBlock(blockId, {
+    const updates = {
       actual_minutes: totalActual,
       status: target.planned_minutes === 0 ? 'unplanned' : 'completed',
       timer_started_at: null,
-    });
+    };
+
+    await updateBlock(blockId, updates);
+
+    const updatedBlock = { ...target, ...updates };
+    const divergence = getBlockDivergence(updatedBlock);
+    return { block: updatedBlock, divergence };
   }
 
   const todayBlocks = blocks.filter((b) => b.date === getTodayISO());
@@ -211,6 +230,7 @@ export function RoutineProvider({ children }) {
         blocks,
         todayBlocks,
         syncing,
+        refreshBlocks,
         addBlock,
         updateBlock,
         deleteBlock,

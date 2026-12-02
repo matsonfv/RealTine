@@ -9,16 +9,16 @@ import {
   View,
 } from 'react-native';
 import { useRoutine } from '../contexts/RoutineContext';
+import { useTheme } from '../contexts/ThemeContext';
 import { DEVIATION_REASONS } from '../data/defaultData';
-import { COLORS } from '../theme/colors';
 import { formatMinutes } from '../utils/helpers';
 import CategoryBadge from '../components/CategoryBadge';
 import CustomButton from '../components/CustomButton';
 
 export default function ActivityDetailScreen({ route, navigation }) {
-  // Recebe o parametro passado pela navegacao em pilha (Stack Navigator)
   const { blockId } = route.params;
   const { blocks, updateBlock, deleteBlock } = useRoutine();
+  const { colors } = useTheme();
   const block = blocks.find((b) => b.id === blockId);
 
   const [actualMinutes, setActualMinutes] = useState(String(block?.actual_minutes ?? 0));
@@ -28,8 +28,8 @@ export default function ActivityDetailScreen({ route, navigation }) {
 
   if (!block) {
     return (
-      <View style={styles.notFound}>
-        <Text style={styles.notFoundText}>Bloco não encontrado.</Text>
+      <View style={[styles.notFound, { backgroundColor: colors.background }]}>
+        <Text style={{ color: colors.textSecondary, fontSize: 16 }}>Bloco não encontrado.</Text>
       </View>
     );
   }
@@ -62,28 +62,28 @@ export default function ActivityDetailScreen({ route, navigation }) {
   const diff = (Number(actualMinutes) || 0) - (Number(plannedMinutes) || 0);
 
   return (
-    <ScrollView style={styles.root} contentContainerStyle={styles.container}>
+    <ScrollView style={[styles.root, { backgroundColor: colors.background }]} contentContainerStyle={styles.container}>
       <CategoryBadge label={block.category} color={block.category_color} />
-      <Text style={styles.title}>{block.title}</Text>
-      <Text style={styles.meta}>
-        Início: {block.planned_start} • Diferença atual:{' '}
+      <Text style={[styles.title, { color: colors.textPrimary }]}>{block.title}</Text>
+      <Text style={[styles.meta, { color: colors.textSecondary }]}>
+        Início: {block.planned_start} • Diferença:{' '}
         {diff === 0 ? 'Exato' : diff > 0 ? `+${formatMinutes(diff)}` : `-${formatMinutes(Math.abs(diff))}`}
       </Text>
 
       <View style={styles.row}>
         <View style={{ flex: 1 }}>
-          <Text style={styles.label}>Tempo Planejado (min)</Text>
+          <Text style={[styles.label, { color: colors.textSecondary }]}>Planejado (min)</Text>
           <TextInput
-            style={styles.input}
+            style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.textPrimary }]}
             keyboardType="numeric"
             value={plannedMinutes}
             onChangeText={setPlannedMinutes}
           />
         </View>
         <View style={{ flex: 1 }}>
-          <Text style={styles.label}>Tempo Real (min)</Text>
+          <Text style={[styles.label, { color: colors.textSecondary }]}>Real (min)</Text>
           <TextInput
-            style={styles.input}
+            style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.textPrimary }]}
             keyboardType="numeric"
             value={actualMinutes}
             onChangeText={setActualMinutes}
@@ -91,7 +91,7 @@ export default function ActivityDetailScreen({ route, navigation }) {
         </View>
       </View>
 
-      <Text style={styles.label}>Motivo do desvio (1 toque)</Text>
+      <Text style={[styles.label, { color: colors.textSecondary }]}>Motivo do desvio (1 toque)</Text>
       <View style={styles.chipsWrap}>
         {DEVIATION_REASONS.map((item) => {
           const active = reason === item;
@@ -99,64 +99,49 @@ export default function ActivityDetailScreen({ route, navigation }) {
             <TouchableOpacity
               key={item}
               onPress={() => setReason(active ? '' : item)}
-              style={[styles.chip, active && styles.chipActive]}
+              style={[
+                styles.chip,
+                { backgroundColor: colors.surface, borderColor: colors.border },
+                active && { borderColor: colors.primary, backgroundColor: `${colors.primary}25` },
+              ]}
             >
-              <Text style={[styles.chipText, active && styles.chipTextActive]}>{item}</Text>
+              <Text style={[styles.chipText, { color: active ? colors.primary : colors.textSecondary }]}>
+                {item}
+              </Text>
             </TouchableOpacity>
           );
         })}
       </View>
 
-      <Text style={styles.label}>Anotações</Text>
+      <Text style={[styles.label, { color: colors.textSecondary }]}>Anotações</Text>
       <TextInput
-        style={[styles.input, { height: 90, textAlignVertical: 'top' }]}
+        style={[
+          styles.input,
+          { backgroundColor: colors.surface, borderColor: colors.border, color: colors.textPrimary, height: 90, textAlignVertical: 'top' },
+        ]}
         multiline
         value={notes}
         onChangeText={setNotes}
         placeholder="O que aconteceu nesse bloco?"
-        placeholderTextColor={COLORS.textSecondary}
+        placeholderTextColor={colors.textSecondary}
       />
 
       <CustomButton title="Salvar alterações" onPress={handleUpdate} style={{ marginTop: 12 }} />
-      <CustomButton
-        title="Excluir registro"
-        variant="danger"
-        onPress={handleDelete}
-        style={{ marginTop: 10 }}
-      />
+      <CustomButton title="Excluir registro" variant="danger" onPress={handleDelete} style={{ marginTop: 10 }} />
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COLORS.background },
+  root: { flex: 1 },
   container: { padding: 20, gap: 12 },
-  notFound: { flex: 1, backgroundColor: COLORS.background, alignItems: 'center', justifyContent: 'center' },
-  notFoundText: { color: COLORS.textSecondary, fontSize: 16 },
-  title: { color: COLORS.textPrimary, fontSize: 24, fontWeight: '800', marginTop: 6 },
-  meta: { color: COLORS.textSecondary, fontSize: 13, marginBottom: 8 },
+  notFound: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  title: { fontSize: 24, fontWeight: '800', marginTop: 6 },
+  meta: { fontSize: 13, marginBottom: 8 },
   row: { flexDirection: 'row', gap: 12 },
-  label: { color: COLORS.textSecondary, fontSize: 13, fontWeight: '600', marginTop: 6 },
-  input: {
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    color: COLORS.textPrimary,
-    fontSize: 15,
-  },
+  label: { fontSize: 13, fontWeight: '600', marginTop: 6 },
+  input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15 },
   chipsWrap: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  chip: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 99,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  chipActive: { borderColor: COLORS.primary, backgroundColor: `${COLORS.primary}25` },
-  chipText: { color: COLORS.textSecondary, fontSize: 12, fontWeight: '600' },
-  chipTextActive: { color: COLORS.primary },
+  chip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 99, borderWidth: 1 },
+  chipText: { fontSize: 12, fontWeight: '600' },
 });

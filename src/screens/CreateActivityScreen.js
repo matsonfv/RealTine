@@ -12,19 +12,23 @@ import {
   View,
 } from 'react-native';
 import { useRoutine } from '../contexts/RoutineContext';
+import { useTheme } from '../contexts/ThemeContext';
 import { DEFAULT_CATEGORIES } from '../data/defaultData';
-import { COLORS } from '../theme/colors';
 import CustomButton from '../components/CustomButton';
 
 export default function CreateActivityScreen({ navigation, route }) {
   const initialUnplanned = route.params?.mode === 'actual';
+  const prefillStart = route.params?.prefillStart || '09:00';
+  const prefillMinutes = route.params?.prefillMinutes || (initialUnplanned ? '30' : '45');
+
   const { addBlock } = useRoutine();
+  const { colors } = useTheme();
 
   const [title, setTitle] = useState('');
   const [selectedCat, setSelectedCat] = useState(DEFAULT_CATEGORIES[0]);
-  const [plannedStart, setPlannedStart] = useState('09:00');
-  const [plannedMinutes, setPlannedMinutes] = useState('45');
-  const [actualMinutes, setActualMinutes] = useState(initialUnplanned ? '30' : '0');
+  const [plannedStart, setPlannedStart] = useState(prefillStart);
+  const [plannedMinutes, setPlannedMinutes] = useState(prefillMinutes);
+  const [actualMinutes, setActualMinutes] = useState(initialUnplanned ? prefillMinutes : '0');
   const [isUnplanned, setIsUnplanned] = useState(initialUnplanned);
   const [notes, setNotes] = useState('');
 
@@ -51,31 +55,35 @@ export default function CreateActivityScreen({ navigation, route }) {
   return (
     <KeyboardAvoidingView
       behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
-      style={styles.root}
+      style={[styles.root, { backgroundColor: colors.background }]}
     >
       <ScrollView contentContainerStyle={styles.container}>
-        <View style={styles.switchRow}>
+        <View style={[styles.switchRow, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <View>
-            <Text style={styles.switchTitle}>Atividade não planejada (imprevisto)?</Text>
-            <Text style={styles.switchSub}>Conta apenas no tempo real executado</Text>
+            <Text style={[styles.switchTitle, { color: colors.textPrimary }]}>
+              Atividade não planejada (imprevisto)?
+            </Text>
+            <Text style={[styles.switchSub, { color: colors.textSecondary }]}>
+              Conta apenas no tempo real executado
+            </Text>
           </View>
           <Switch
             value={isUnplanned}
             onValueChange={setIsUnplanned}
-            trackColor={{ false: COLORS.border, true: COLORS.primary }}
+            trackColor={{ false: colors.border, true: colors.primary }}
           />
         </View>
 
-        <Text style={styles.label}>Atividade</Text>
+        <Text style={[styles.label, { color: colors.textSecondary }]}>Atividade</Text>
         <TextInput
-          style={styles.input}
+          style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.textPrimary }]}
           placeholder="Ex: Estudar React Native, Academia, Reunião..."
-          placeholderTextColor={COLORS.textSecondary}
+          placeholderTextColor={colors.textSecondary}
           value={title}
           onChangeText={setTitle}
         />
 
-        <Text style={styles.label}>Categoria</Text>
+        <Text style={[styles.label, { color: colors.textSecondary }]}>Categoria</Text>
         <View style={styles.catGrid}>
           {DEFAULT_CATEGORIES.map((cat) => {
             const active = selectedCat.name === cat.name;
@@ -85,10 +93,13 @@ export default function CreateActivityScreen({ navigation, route }) {
                 onPress={() => setSelectedCat(cat)}
                 style={[
                   styles.catChip,
+                  { backgroundColor: colors.surface, borderColor: colors.border },
                   active && { borderColor: cat.color, backgroundColor: `${cat.color}25` },
                 ]}
               >
-                <Text style={[styles.catText, active && { color: cat.color }]}>{cat.name}</Text>
+                <Text style={[styles.catText, { color: active ? cat.color : colors.textSecondary }]}>
+                  {cat.name}
+                </Text>
               </TouchableOpacity>
             );
           })}
@@ -96,21 +107,21 @@ export default function CreateActivityScreen({ navigation, route }) {
 
         <View style={styles.row}>
           <View style={{ flex: 1 }}>
-            <Text style={styles.label}>Horário (HH:MM)</Text>
+            <Text style={[styles.label, { color: colors.textSecondary }]}>Horário (HH:MM)</Text>
             <TextInput
-              style={styles.input}
+              style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.textPrimary }]}
               value={plannedStart}
               onChangeText={setPlannedStart}
               placeholder="09:00"
-              placeholderTextColor={COLORS.textSecondary}
+              placeholderTextColor={colors.textSecondary}
             />
           </View>
 
           {!isUnplanned ? (
             <View style={{ flex: 1 }}>
-              <Text style={styles.label}>Planejado (min)</Text>
+              <Text style={[styles.label, { color: colors.textSecondary }]}>Planejado (min)</Text>
               <TextInput
-                style={styles.input}
+                style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.textPrimary }]}
                 keyboardType="numeric"
                 value={plannedMinutes}
                 onChangeText={setPlannedMinutes}
@@ -119,9 +130,9 @@ export default function CreateActivityScreen({ navigation, route }) {
           ) : null}
 
           <View style={{ flex: 1 }}>
-            <Text style={styles.label}>Real já feito (min)</Text>
+            <Text style={[styles.label, { color: colors.textSecondary }]}>Real feito (min)</Text>
             <TextInput
-              style={styles.input}
+              style={[styles.input, { backgroundColor: colors.surface, borderColor: colors.border, color: colors.textPrimary }]}
               keyboardType="numeric"
               value={actualMinutes}
               onChangeText={setActualMinutes}
@@ -129,12 +140,15 @@ export default function CreateActivityScreen({ navigation, route }) {
           </View>
         </View>
 
-        <Text style={styles.label}>Observações (opcional)</Text>
+        <Text style={[styles.label, { color: colors.textSecondary }]}>Observações (opcional)</Text>
         <TextInput
-          style={[styles.input, { height: 80, textAlignVertical: 'top' }]}
+          style={[
+            styles.input,
+            { backgroundColor: colors.surface, borderColor: colors.border, color: colors.textPrimary, height: 80, textAlignVertical: 'top' },
+          ]}
           multiline
           placeholder="Contexto ou meta desse bloco..."
-          placeholderTextColor={COLORS.textSecondary}
+          placeholderTextColor={colors.textSecondary}
           value={notes}
           onChangeText={setNotes}
         />
@@ -146,40 +160,15 @@ export default function CreateActivityScreen({ navigation, route }) {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1, backgroundColor: COLORS.background },
+  root: { flex: 1 },
   container: { padding: 20, gap: 12 },
-  switchRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    backgroundColor: COLORS.surface,
-    padding: 14,
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  switchTitle: { color: COLORS.textPrimary, fontSize: 14, fontWeight: '700' },
-  switchSub: { color: COLORS.textSecondary, fontSize: 12, marginTop: 2 },
-  label: { color: COLORS.textSecondary, fontSize: 13, fontWeight: '600', marginTop: 4 },
-  input: {
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-    borderRadius: 12,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
-    color: COLORS.textPrimary,
-    fontSize: 15,
-  },
+  switchRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', padding: 14, borderRadius: 12, borderWidth: 1 },
+  switchTitle: { fontSize: 14, fontWeight: '700' },
+  switchSub: { fontSize: 12, marginTop: 2 },
+  label: { fontSize: 13, fontWeight: '600', marginTop: 4 },
+  input: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12, fontSize: 15 },
   catGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  catChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 8,
-    borderRadius: 99,
-    backgroundColor: COLORS.surface,
-    borderWidth: 1,
-    borderColor: COLORS.border,
-  },
-  catText: { color: COLORS.textSecondary, fontSize: 13, fontWeight: '600' },
+  catChip: { paddingHorizontal: 12, paddingVertical: 8, borderRadius: 99, borderWidth: 1 },
+  catText: { fontSize: 13, fontWeight: '600' },
   row: { flexDirection: 'row', gap: 10 },
 });
