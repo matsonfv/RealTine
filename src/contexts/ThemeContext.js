@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { COLORS } from '../theme/colors';
 import { useAuth } from './AuthContext';
@@ -24,16 +24,22 @@ export const AVATAR_ICONS = [
   'headset-outline',
 ];
 
+export const FONT_SCALE_OPTIONS = [
+  { label: 'Padrão', value: 1.0 },
+  { label: 'Média', value: 1.15 },
+  { label: 'Grande', value: 1.3 },
+];
+
 const ThemeContext = createContext({});
 
 export function ThemeProvider({ children }) {
   const { user } = useAuth();
   const [accentColor, setAccentColor] = useState(COLORS.primary);
   const [avatar, setAvatar] = useState({ type: 'icon', value: 'person-circle-outline' });
+  const [fontScale, setFontScale] = useState(1.0);
 
   const prefsKey = user?.id ? `@realtine:prefs:${user.id}` : '@realtine:prefs:guest';
 
-  // Carrega preferencias do AsyncStorage e depois sincroniza com Supabase
   useEffect(() => {
     let active = true;
 
@@ -44,15 +50,17 @@ export function ThemeProvider({ children }) {
           const parsed = JSON.parse(raw);
           if (parsed.accentColor) setAccentColor(parsed.accentColor);
           if (parsed.avatar) setAvatar(parsed.avatar);
+          if (parsed.fontScale) setFontScale(Number(parsed.fontScale));
         } else if (active) {
           setAccentColor(COLORS.primary);
           setAvatar({ type: 'icon', value: 'person-circle-outline' });
+          setFontScale(1.0);
         }
 
         if (user?.id && isSupabaseConfigured && supabase) {
           const { data } = await supabase
             .from('profiles')
-            .select('accent_color, avatar_type, avatar_value')
+            .select('accent_color, avatar_type, avatar_value, font_scale')
             .eq('id', user.id)
             .single();
 
@@ -62,11 +70,14 @@ export function ThemeProvider({ children }) {
               type: data.avatar_type || 'icon',
               value: data.avatar_value || 'person-circle-outline',
             };
+            const nextScale = Number(data.font_scale) || 1.0;
+
             setAccentColor(nextColor);
             setAvatar(nextAvatar);
+            setFontScale(nextScale);
             await AsyncStorage.setItem(
               prefsKey,
-              JSON.stringify({ accentColor: nextColor, avatar: nextAvatar })
+              JSON.stringify({ accentColor: nextColor, avatar: nextAvatar, fontScale: nextScale })
             );
           }
         }
@@ -81,38 +92,37 @@ export function ThemeProvider({ children }) {
     };
   }, [user?.id, prefsKey]);
 
-  async function savePreferences(nextColor, nextAvatar) {
-    setAccentColor(nextColor);
-    setAvatar(nextAvatar);
-    await AsyncStorage.setItem(
-      prefsKey,
-      JSON.stringify({ accentColor: nextColor, avatar: nextAvatar })
-    );
+  // Salva todas as preferencias de aparencia de uma vez (chamado pelo botao "Salvar" do Perfil)
+  const saveAllPreferences = useCallback(
+    async ({ nextColor = accentColor, nextAvatar = avatar, nextFontScale = fontScale }) => {
+      setAccentColor(nextColor);
+      setAvatar(nextAvatar);
+      setFontScale(nextFontScale);
 
-    if (user?.id && isSupabaseConfigured && supabase) {
-      await supabase
-        .from('profiles')
-        .update({
-          accent_color: nextColor,
-          avatar_type: nextAvatar.type,
-          avatar_value: nextAvatar.value,
-        })
-        .eq('id', user.id);
-    }
-  }
+      await AsyncStorage.setItem(
+        prefsKey,
+        JSON.stringify({ accentColor: nextColor, avatar: nextAvatar, fontScale: nextFontScale })
+      );
 
-  async function changeAccentColor(hex) {
-    await savePreferences(hex, avatar);
-  }
+      if (user?.id && isSupabaseConfigured && supabase) {
+        await supabase
+          .from('profiles')
+          .update({
+            accent_color: nextColor,
+            avatar_type: nextAvatar.type,
+            avatar_value: nextAvatar.value,
+            font_scale: nextFontScale,
+          })
+          .eq('id', user.id);
+      }
+    },
+    [accentColor, avatar, fontScale, prefsKey, user?.id]
+  );
 
-  async function changeAvatar(type, value) {
-    await savePreferences(accentColor, { type, value });
-  }
+  // Helper global para escalar qualquer tamanho de fonte proporcionalmente
+  const fs = useCallback((baseSize) => Math.round(baseSize * fontScale), [fontScale]);
 
-  const colors = {
-    ...COLORS,
-    primary: accentColor,
-  };
+  const colors = { ...COLORS, primary: accentColor };
 
   return (
     <ThemeContext.Provider
@@ -120,8 +130,9 @@ export function ThemeProvider({ children }) {
         colors,
         accentColor,
         avatar,
-        changeAccentColor,
-        changeAvatar,
+        fontScale,
+        fs,
+        saveAllPreferences,
       }}
     >
       {children}

@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { isSupabaseConfigured, supabase } from '../services/supabaseClient';
+import { storageService } from '../services/storageService';
 
 const AuthContext = createContext({});
 
@@ -13,13 +14,11 @@ export function AuthProvider({ children }) {
       return;
     }
 
-    // Recupera a sessao persistida no AsyncStorage ao abrir o app
     supabase.auth.getSession().then(({ data: { session } }) => {
       setUser(session?.user ?? null);
       setLoading(false);
     });
 
-    // Escuta eventos de login/logout em tempo real
     const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
       setUser(session?.user ?? null);
     });
@@ -52,8 +51,37 @@ export function AuthProvider({ children }) {
     setUser(null);
   }
 
+  // Reautentica com a senha atual e remove permanentemente a conta no Supabase + dados locais
+  async function deleteAccount(password) {
+    if (!supabase || !user?.email) {
+      return { error: { message: 'Conexão indisponível para excluir a conta.' } };
+    }
+
+    // 1. Confirma se a senha informada esta correta
+    const { error: authError } = await supabase.auth.signInWithPassword({
+      email: user.email,
+      password,
+    });
+
+    if (authError) {
+      return { error: { message: 'Senha incorreta. Tente novamente.' } };
+    }
+
+    // 2. Executa a RPC segura delete_my_account() no PostgreSQL
+    const { error: rpcError } = await supabase.rpc('delete_my_account');
+    if (rpcError) {
+      return { error: { message: `Não foi possível excluir a conta: ${rpcError.message}` } };
+    }
+
+    // 3. Limpa tudo do dispositivo e encerra a sessao
+    await storageService.clearAllUserData(user.id);
+    await supabase.auth.signOut();
+    setUser(null);
+    return { error: null };
+  }
+
   return (
-    <AuthContext.Provider value={{ user, loading, signIn, signUp, signOut }}>
+    <AuthContext.Provider value={{ user, loading, signIn, signUp, signOut, deleteAccount }}>
       {children}
     </AuthContext.Provider>
   );

@@ -1,93 +1,79 @@
 import React, { useEffect, useRef } from 'react';
-import { Animated, Easing, Pressable, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
+import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
+import TineAvatar from './TineAvatar';
 
 export default function TineFloatingButton({ onPress }) {
   const { colors } = useTheme();
-  const scale = useRef(new Animated.Value(1)).current;
-  const spin = useRef(new Animated.Value(0)).current;
-  const pulse = useRef(new Animated.Value(1)).current;
+  const pressScale = useRef(new Animated.Value(1)).current;
+  const wave1 = useRef(new Animated.Value(0)).current;
+  const wave2 = useRef(new Animated.Value(0)).current;
 
-  // Pulso sutil continuo para destacar a IA sem poluir a tela
   useEffect(() => {
-    const loop = Animated.loop(
-      Animated.sequence([
-        Animated.timing(pulse, {
-          toValue: 1.18,
-          duration: 1400,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
-        }),
-        Animated.timing(pulse, {
-          toValue: 1,
-          duration: 1400,
-          easing: Easing.inOut(Easing.ease),
-          useNativeDriver: true,
-        }),
-      ])
-    );
-    loop.start();
-    return () => loop.stop();
-  }, [pulse]);
+    const createWave = (anim, delay) =>
+      Animated.loop(
+        Animated.sequence([
+          Animated.delay(delay),
+          Animated.timing(anim, {
+            toValue: 1,
+            duration: 2100,
+            easing: Easing.out(Easing.quad),
+            useNativeDriver: true,
+          }),
+          Animated.timing(anim, {
+            toValue: 0,
+            duration: 0,
+            useNativeDriver: true,
+          }),
+        ])
+      );
+
+    const loop1 = createWave(wave1, 0);
+    const loop2 = createWave(wave2, 1050);
+
+    loop1.start();
+    loop2.start();
+    return () => {
+      loop1.stop();
+      loop2.stop();
+    };
+  }, [wave1, wave2]);
+
+  const makeWaveStyle = (anim) => ({
+    borderColor: colors.primary,
+    opacity: anim.interpolate({ inputRange: [0, 0.15, 1], outputRange: [0, 0.75, 0] }),
+    transform: [{ scale: anim.interpolate({ inputRange: [0, 1], outputRange: [1, 1.58] }) }],
+  });
 
   function handlePressIn() {
-    Animated.spring(scale, {
-      toValue: 0.88,
-      friction: 4,
-      useNativeDriver: true,
-    }).start();
+    Animated.spring(pressScale, { toValue: 0.88, friction: 4, useNativeDriver: true }).start();
   }
 
   function handlePressOut() {
-    Animated.spring(scale, {
-      toValue: 1,
-      friction: 4,
-      useNativeDriver: true,
-    }).start();
+    Animated.spring(pressScale, { toValue: 1, friction: 4, useNativeDriver: true }).start();
   }
-
-  function handlePress() {
-    // Efeito de giro no icone + rebote antes de abrir o modal da Tine
-    spin.setValue(0);
-    Animated.timing(spin, {
-      toValue: 1,
-      duration: 280,
-      easing: Easing.out(Easing.cubic),
-      useNativeDriver: true,
-    }).start(() => {
-      onPress();
-    });
-  }
-
-  const rotate = spin.interpolate({
-    inputRange: [0, 1],
-    outputRange: ['0deg', '180deg'],
-  });
 
   return (
     <View style={styles.wrapper} pointerEvents="box-none">
-      <Animated.View
-        style={[
-          styles.pulseRing,
-          {
-            backgroundColor: `${colors.primary}35`,
-            transform: [{ scale: pulse }],
-          },
-        ]}
-      />
-      <Animated.View style={{ transform: [{ scale }] }}>
+      {/* Ondas concentricas irradiando a partir do botao */}
+      <Animated.View pointerEvents="none" style={[styles.waveRing, makeWaveStyle(wave1)]} />
+      <Animated.View pointerEvents="none" style={[styles.waveRing, makeWaveStyle(wave2)]} />
+
+      <Animated.View style={{ transform: [{ scale: pressScale }] }}>
         <Pressable
           onPressIn={handlePressIn}
           onPressOut={handlePressOut}
-          onPress={handlePress}
-          style={[styles.fab, { backgroundColor: colors.primary, shadowColor: colors.primary }]}
-          accessibilityLabel="Abrir assistente Tine"
+          onPress={onPress}
+          style={[
+            styles.fab,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.primary,
+            },
+          ]}
+          accessibilityLabel="Conversar com a Tine"
         >
-          <Animated.View style={{ transform: [{ rotate }] }}>
-            <Ionicons name="sparkles" size={20} color={colors.textPrimary} />
-          </Animated.View>
-          <Text style={[styles.label, { color: colors.textPrimary }]}>Tine</Text>
+          <TineAvatar size={46} showBorder={false} />
         </Pressable>
       </Animated.View>
     </View>
@@ -99,29 +85,26 @@ const styles = StyleSheet.create({
     position: 'absolute',
     right: 18,
     bottom: 84,
+    width: 58,
+    height: 58,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  pulseRing: {
+  waveRing: {
     position: 'absolute',
-    width: 98,
-    height: 48,
-    borderRadius: 99,
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    borderWidth: 2,
   },
   fab: {
-    flexDirection: 'row',
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    borderWidth: 2,
     alignItems: 'center',
-    gap: 6,
-    paddingHorizontal: 16,
-    paddingVertical: 12,
-    borderRadius: 99,
-    elevation: 8,
-    shadowOffset: { width: 0, height: 4 },
-    shadowOpacity: 0.45,
-    shadowRadius: 8,
-  },
-  label: {
-    fontWeight: '800',
-    fontSize: 14,
+    justifyContent: 'center',
+    overflow: 'hidden',
+    elevation: 6,
   },
 });

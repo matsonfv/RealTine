@@ -10,7 +10,7 @@ export default function CustomButton({
   disabled = false,
   style,
 }) {
-  const { colors } = useTheme();
+  const { colors, fs } = useTheme();
   const isOutline = variant === 'outline';
   const isDanger = variant === 'danger';
 
@@ -31,20 +31,14 @@ export default function CustomButton({
       {loading ? (
         <ActivityIndicator color={colors.textPrimary} />
       ) : (
-        <Text style={[styles.text, { color: colors.textPrimary }]}>{title}</Text>
+        <Text style={[styles.text, { color: colors.textPrimary, fontSize: fs(15) }]}>{title}</Text>
       )}
     </TouchableOpacity>
   );
 }
 
 const styles = StyleSheet.create({
-  button: {
-    paddingVertical: 14,
-    paddingHorizontal: 20,
-    borderRadius: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
+  button: { paddingVertical: 14, paddingHorizontal: 20, borderRadius: 12, alignItems: 'center', justifyContent: 'center' },
   disabled: { opacity: 0.6 },
-  text: { fontSize: 15, fontWeight: '700' },
+  text: { fontWeight: '700' },
 });

@@ -11,13 +11,13 @@ export default function GapCard({ gap, onFillGap }) {
     <View style={[styles.card, { borderColor: colors.border, backgroundColor: `${colors.surface}90` }]}>
       <View style={styles.info}>
         <View style={styles.topRow}>
-          <Ionicons name="time-outline" size={15} color={colors.warning} />
+          <Ionicons name="time-outline" size={14} color={colors.warning} />
           <Text style={[styles.tag, { color: colors.warning }]}>
-            LACUNA DETECTADA • {gap.start} – {gap.end}
+            HORÁRIO VAZIO • {gap.start} – {gap.end}
           </Text>
         </View>
         <Text style={[styles.desc, { color: colors.textSecondary }]}>
-          {formatMinutes(gap.durationMinutes)} sem registro na sua linha do tempo
+          {formatMinutes(gap.durationMinutes)} sem nada anotado por aqui
         </Text>
       </View>
 
@@ -26,7 +26,7 @@ export default function GapCard({ gap, onFillGap }) {
         onPress={() => onFillGap(gap)}
         style={[styles.btn, { backgroundColor: `${colors.primary}20`, borderColor: colors.primary }]}
       >
-        <Text style={[styles.btnText, { color: colors.primary }]}>Preencher</Text>
+        <Text style={[styles.btnText, { color: colors.primary }]}>Anotar</Text>
       </TouchableOpacity>
     </View>
   );
@@ -48,11 +48,6 @@ const styles = StyleSheet.create({
   topRow: { flexDirection: 'row', alignItems: 'center', gap: 5, marginBottom: 3 },
   tag: { fontSize: 11, fontWeight: '800' },
   desc: { fontSize: 12 },
-  btn: {
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 99,
-    borderWidth: 1,
-  },
+  btn: { paddingHorizontal: 12, paddingVertical: 7, borderRadius: 99, borderWidth: 1 },
   btnText: { fontSize: 12, fontWeight: '700' },
 });

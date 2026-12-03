@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-  ActivityIndicator,
   FlatList,
   RefreshControl,
   StyleSheet,
@@ -16,16 +15,35 @@ import {
   buildTimelineWithGaps,
   formatMinutes,
   getBlockDivergence,
+  getTodayISO,
 } from '../utils/helpers';
 import EmptyState from '../components/EmptyState';
 import GapCard from '../components/GapCard';
 import AnimatedScreen from '../components/AnimatedScreen';
+import CleanLoader from '../components/CleanLoader';
+import DateSelector from '../components/DateSelector';
 
 export default function CompareScreen({ navigation }) {
-  const { todayBlocks, syncing, refreshBlocks } = useRoutine();
-  const { colors } = useTheme();
+  // 1. Troca todayBlocks pelos dados da data selecionada + configuracao de janela horaria
+  const {
+    selectedBlocks,
+    selectedDate,
+    setSelectedDate,
+    shiftDate,
+    scheduleSettings,
+    syncing,
+    initialLoading,
+    refreshBlocks,
+  } = useRoutine();
+  const { colors, fs } = useTheme();
 
-  const timelineItems = buildTimelineWithGaps(todayBlocks, '07:00', '23:00');
+  // 2. Usa os horarios configurados no perfil em vez de '07:00' e '23:00' fixos
+  const timelineItems = buildTimelineWithGaps(
+    selectedBlocks,
+    scheduleSettings.dayStartHour,
+    scheduleSettings.dayEndHour
+  );
+
   const totalGapsMinutes = timelineItems
     .filter((i) => i.itemType === 'gap')
     .reduce((acc, g) => acc + g.durationMinutes, 0);
@@ -38,6 +56,7 @@ export default function CompareScreen({ navigation }) {
           onFillGap={(gap) =>
             navigation.navigate('CreateActivity', {
               mode: 'actual',
+              date: selectedDate, // 3. Garante que a lacuna preenchida salve na data selecionada
               prefillStart: gap.start,
               prefillMinutes: String(Math.min(gap.durationMinutes, 120)),
             })
@@ -68,16 +87,16 @@ export default function CompareScreen({ navigation }) {
         onPress={() => navigation.navigate('ActivityDetail', { blockId: block.id })}
       >
         <View style={styles.colLeft}>
-          <Text style={[styles.colTag, { color: colors.planned }]}>
-            PLANEJADO • {block.planned_start}–{plannedEnd}
+          <Text style={[styles.colTag, { color: colors.planned, fontSize: fs(10) }]}>
+            PREVISTO • {block.planned_start}–{plannedEnd}
           </Text>
-          <Text style={[styles.blockTitle, { color: colors.textPrimary }]} numberOfLines={1}>
-            {block.planned_minutes > 0 ? block.title : 'Não previsto'}
+          <Text style={[styles.blockTitle, { color: colors.textPrimary, fontSize: fs(14) }]} numberOfLines={1}>
+            {block.planned_minutes > 0 ? block.title : 'Não estava no plano'}
           </Text>
           <View style={[styles.barTrack, { backgroundColor: colors.background }]}>
             <View style={[styles.barFill, { width: plannedWidth, backgroundColor: colors.planned }]} />
           </View>
-          <Text style={[styles.valueText, { color: colors.planned }]}>
+          <Text style={[styles.valueText, { color: colors.planned, fontSize: fs(13) }]}>
             {formatMinutes(block.planned_minutes)}
           </Text>
         </View>
@@ -85,20 +104,22 @@ export default function CompareScreen({ navigation }) {
         <View style={[styles.verticalDivider, { backgroundColor: colors.border }]} />
 
         <View style={styles.colRight}>
-          <Text style={[styles.colTag, { color: colors.primary }]}>
-            REAL • {block.actual_minutes > 0 ? `${block.planned_start}–${actualEnd}` : '--:--'}
+          <Text style={[styles.colTag, { color: colors.primary, fontSize: fs(10) }]}>
+            FEITO • {block.actual_minutes > 0 ? `${block.planned_start}–${actualEnd}` : '--:--'}
           </Text>
-          <Text style={[styles.blockTitle, { color: colors.textPrimary }]} numberOfLines={1}>
-            {block.actual_minutes > 0 ? block.title : 'Sem execução'}
+          <Text style={[styles.blockTitle, { color: colors.textPrimary, fontSize: fs(14) }]} numberOfLines={1}>
+            {block.actual_minutes > 0 ? block.title : 'Ainda não feito'}
           </Text>
           <View style={[styles.barTrack, { backgroundColor: colors.background }]}>
             <View style={[styles.barFill, { width: actualWidth, backgroundColor: badgeColor }]} />
           </View>
           <View style={styles.diffRow}>
-            <Text style={[styles.valueText, { color: colors.textPrimary }]}>
+            <Text style={[styles.valueText, { color: colors.textPrimary, fontSize: fs(13) }]}>
               {formatMinutes(block.actual_minutes)}
             </Text>
-            <Text style={[styles.diffBadge, { color: badgeColor }]}>{divergence.label}</Text>
+            <Text style={[styles.diffBadge, { color: badgeColor, fontSize: fs(11) }]}>
+              {divergence.label}
+            </Text>
           </View>
         </View>
       </TouchableOpacity>
@@ -110,9 +131,9 @@ export default function CompareScreen({ navigation }) {
       <AnimatedScreen>
         <View style={styles.header}>
           <View style={{ flex: 1 }}>
-            <Text style={[styles.title, { color: colors.textPrimary }]}>Espelho do Dia</Text>
-            <Text style={[styles.subtitle, { color: colors.textSecondary }]}>
-              Dual Timeline • Tempo invisível (lacunas): {formatMinutes(totalGapsMinutes)}
+            <Text style={[styles.title, { color: colors.textPrimary, fontSize: fs(24) }]}>Espelho</Text>
+            <Text style={[styles.subtitle, { color: colors.textSecondary, fontSize: fs(12) }]}>
+              Previsto x Feito • Tempo solto: {formatMinutes(totalGapsMinutes)}
             </Text>
           </View>
 
@@ -121,32 +142,42 @@ export default function CompareScreen({ navigation }) {
             onPress={refreshBlocks}
             disabled={syncing}
           >
-            {syncing ? (
-              <ActivityIndicator size="small" color={colors.primary} />
-            ) : (
-              <Ionicons name="refresh-outline" size={20} color={colors.textPrimary} />
-            )}
+            <Ionicons name="refresh-outline" size={20} color={syncing ? colors.primary : colors.textPrimary} />
           </TouchableOpacity>
         </View>
 
-        <FlatList
-          data={timelineItems}
-          keyExtractor={(item) => item.id}
-          renderItem={renderTimelineItem}
-          contentContainerStyle={styles.list}
-          refreshControl={
-            <RefreshControl refreshing={syncing} onRefresh={refreshBlocks} tintColor={colors.primary} />
-          }
-          ListEmptyComponent={
-            <EmptyState
-              icon="git-compare-outline"
-              title="Nada para comparar ainda"
-              subtitle="Adicione blocos na aba Hoje ou peça à Tine para organizar seu dia e visualizar o espelho."
-              actionLabel="Registrar atividade"
-              onAction={() => navigation.navigate('CreateActivity', { mode: 'actual' })}
-            />
-          }
+        {/* 4. Seletor de data sincronizado com a aba Hoje */}
+        <DateSelector
+          selectedDate={selectedDate}
+          onPrev={() => shiftDate(-1)}
+          onNext={() => shiftDate(1)}
+          onToday={() => setSelectedDate(getTodayISO())}
         />
+
+        {initialLoading && selectedBlocks.length === 0 ? (
+          <CleanLoader label="Montando seu espelho..." mode="fullscreen" />
+        ) : (
+          <FlatList
+            data={timelineItems}
+            keyExtractor={(item) => item.id}
+            renderItem={renderTimelineItem}
+            contentContainerStyle={styles.list}
+            refreshControl={
+              <RefreshControl refreshing={syncing} onRefresh={refreshBlocks} tintColor={colors.primary} />
+            }
+            ListEmptyComponent={
+              <EmptyState
+                icon="git-compare-outline"
+                title="Nada pra comparar nesse dia"
+                subtitle="Adicione o que planejou ou já fez pra ver o comparativo lado a lado."
+                actionLabel="Anotar atividade"
+                onAction={() =>
+                  navigation.navigate('CreateActivity', { mode: 'actual', date: selectedDate })
+                }
+              />
+            }
+          />
+        )}
       </AnimatedScreen>
     </SafeAreaView>
   );
@@ -160,10 +191,10 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingHorizontal: 20,
     paddingTop: 12,
-    paddingBottom: 16,
+    paddingBottom: 12,
   },
-  title: { fontSize: 24, fontWeight: '800' },
-  subtitle: { fontSize: 12, marginTop: 4 },
+  title: { fontWeight: '800' },
+  subtitle: { marginTop: 4 },
   refreshBtn: {
     width: 40,
     height: 40,
@@ -173,21 +204,15 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   list: { paddingHorizontal: 20, paddingBottom: 140, flexGrow: 1 },
-  rowCard: {
-    flexDirection: 'row',
-    borderRadius: 14,
-    padding: 14,
-    marginBottom: 12,
-    borderWidth: 1,
-  },
+  rowCard: { flexDirection: 'row', borderRadius: 14, padding: 14, marginBottom: 12, borderWidth: 1 },
   colLeft: { flex: 1, paddingRight: 10 },
   colRight: { flex: 1, paddingLeft: 10 },
   verticalDivider: { width: 1 },
-  colTag: { fontSize: 10, fontWeight: '800', marginBottom: 4 },
-  blockTitle: { fontSize: 14, fontWeight: '700', marginBottom: 8 },
+  colTag: { fontWeight: '800', marginBottom: 4 },
+  blockTitle: { fontWeight: '700', marginBottom: 8 },
   barTrack: { height: 6, borderRadius: 99, overflow: 'hidden', marginBottom: 8 },
   barFill: { height: '100%', borderRadius: 99 },
-  valueText: { fontSize: 13, fontWeight: '700' },
+  valueText: { fontWeight: '700' },
   diffRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 4 },
-  diffBadge: { fontSize: 11, fontWeight: '700' },
+  diffBadge: { fontWeight: '700' },
 });

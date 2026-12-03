@@ -1,52 +1,81 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-// Chaves isoladas por userId garantem que usuarios diferentes no mesmo celular nao cruzem dados
 const blocksKey = (userId) => `@realtine:blocks:${userId}`;
 const tineKey = (userId) => `@realtine:tine_chat:${userId}`;
+const cycleKey = (userId) => `@realtine:cycle:${userId}`;
+const scheduleKey = (userId) => `@realtine:schedule:${userId}`;
+const prefsKey = (userId) => `@realtine:prefs:${userId}`;
 
 export const storageService = {
   async saveBlocks(userId, blocks) {
     if (!userId) return;
-    try {
-      await AsyncStorage.setItem(blocksKey(userId), JSON.stringify(blocks));
-    } catch (error) {
-      console.error('Erro ao salvar blocos no AsyncStorage:', error);
-    }
+    await AsyncStorage.setItem(blocksKey(userId), JSON.stringify(blocks));
   },
 
   async loadBlocks(userId) {
     if (!userId) return [];
-    try {
-      const raw = await AsyncStorage.getItem(blocksKey(userId));
-      return raw ? JSON.parse(raw) : [];
-    } catch (error) {
-      console.error('Erro ao ler blocos no AsyncStorage:', error);
-      return [];
+    const raw = await AsyncStorage.getItem(blocksKey(userId));
+    return raw ? JSON.parse(raw) : [];
+  },
+
+  async saveAuditCycle(userId, cycle) {
+    if (!userId) return;
+    if (!cycle) {
+      await AsyncStorage.removeItem(cycleKey(userId));
+      return;
     }
+    await AsyncStorage.setItem(cycleKey(userId), JSON.stringify(cycle));
+  },
+
+  async loadAuditCycle(userId) {
+    if (!userId) return null;
+    const raw = await AsyncStorage.getItem(cycleKey(userId));
+    return raw ? JSON.parse(raw) : null;
+  },
+
+  async saveScheduleSettings(userId, settings) {
+    if (!userId) return;
+    await AsyncStorage.setItem(scheduleKey(userId), JSON.stringify(settings));
+  },
+
+  async loadScheduleSettings(userId) {
+    if (!userId) return null;
+    const raw = await AsyncStorage.getItem(scheduleKey(userId));
+    return raw ? JSON.parse(raw) : null;
   },
 
   async saveTineHistory(userId, messages) {
     if (!userId) return;
-    try {
-      await AsyncStorage.setItem(tineKey(userId), JSON.stringify(messages));
-    } catch (error) {
-      console.error('Erro ao salvar historico da Tine:', error);
-    }
+    await AsyncStorage.setItem(tineKey(userId), JSON.stringify(messages));
   },
 
   async loadTineHistory(userId) {
     if (!userId) return [];
-    try {
-      const raw = await AsyncStorage.getItem(tineKey(userId));
-      return raw ? JSON.parse(raw) : [];
-    } catch (error) {
-      console.error('Erro ao ler historico da Tine:', error);
-      return [];
-    }
+    const raw = await AsyncStorage.getItem(tineKey(userId));
+    return raw ? JSON.parse(raw) : [];
   },
 
-  async clearUserCache(userId) {
+  // Limpa APENAS o cache sincronizavel da rotina (preserva historico local da Tine!)
+  async clearRoutineCacheOnly(userId) {
     if (!userId) return;
-    await AsyncStorage.multiRemove([blocksKey(userId), tineKey(userId)]);
+    await AsyncStorage.multiRemove([blocksKey(userId), cycleKey(userId), scheduleKey(userId)]);
+  },
+
+  // Limpeza explicita do historico da Tine
+  async clearTineHistory(userId) {
+    if (!userId) return;
+    await AsyncStorage.removeItem(tineKey(userId));
+  },
+
+  // Usado somente ao excluir a conta definitivamente
+  async clearAllUserData(userId) {
+    if (!userId) return;
+    await AsyncStorage.multiRemove([
+      blocksKey(userId),
+      tineKey(userId),
+      cycleKey(userId),
+      scheduleKey(userId),
+      prefsKey(userId),
+    ]);
   },
 };
