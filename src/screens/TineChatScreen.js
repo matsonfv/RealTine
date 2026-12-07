@@ -21,6 +21,7 @@ import TineAvatar from '../components/TineAvatar';
 import CleanLoader from '../components/CleanLoader';
 
 const QUICK_PROMPTS = [
+  'Faça meu diagnóstico da semana',
   'Onde meu dia fugiu hoje?',
   'Adiciona Estudo às 19:00 por 1h',
   'Me ajuda a ajustar amanhã',
@@ -28,7 +29,7 @@ const QUICK_PROMPTS = [
 
 export default function TineChatScreen() {
   const { user } = useAuth();
-  const { blocks, selectedDate, addBlock } = useRoutine();
+  const { blocks, selectedDate, addBlock, updateBlock, deleteBlock } = useRoutine();
   const { colors, fs } = useTheme();
 
   const [messages, setMessages] = useState([]);
@@ -97,38 +98,75 @@ export default function TineChatScreen() {
     setThinking(true);
     scrollToBottom(true);
 
-    const { reply, blocksToCreate } = await askTine(clean, blocks, updated);
+    const { reply, blocksToCreate, blocksToUpdate, blocksToDelete } = await askTine(
+      clean,
+      blocks,
+      updated,
+      selectedDate
+    );
 
     let createdCount = 0;
-    if (blocksToCreate.length > 0) {
-      for (const item of blocksToCreate) {
-        const matchedCat =
-          DEFAULT_CATEGORIES.find(
-            (c) => c.name.toLowerCase() === String(item.category || '').toLowerCase()
-          ) || DEFAULT_CATEGORIES[0];
+    let updatedCount = 0;
+    let deletedCount = 0;
 
-        await addBlock({
-          title: item.title || 'Nova Atividade',
-          category: matchedCat.name,
-          categoryColor: matchedCat.color,
-          date: selectedDate,
-          plannedStart: item.plannedStart || '09:00',
-          plannedMinutes: Number(item.plannedMinutes) || 30,
-          actualMinutes: Number(item.actualMinutes) || 0,
-          isUnplanned: Boolean(item.isUnplanned),
-          deviationReason: item.deviationReason || null,
-          notes: item.notes || 'Criado com a Tine',
-        });
-        createdCount += 1;
+    // 1. Criar novos blocos
+    for (const item of blocksToCreate) {
+      const matchedCat =
+        DEFAULT_CATEGORIES.find(
+          (c) => c.name.toLowerCase() === String(item.category || '').toLowerCase()
+        ) || DEFAULT_CATEGORIES[0];
+
+      await addBlock({
+        title: item.title || 'Nova Atividade',
+        category: matchedCat.name,
+        categoryColor: matchedCat.color,
+        date: item.date || selectedDate,
+        plannedStart: item.plannedStart || '09:00',
+        plannedMinutes: Number(item.plannedMinutes) || 30,
+        actualMinutes: Number(item.actualMinutes) || 0,
+        isUnplanned: Boolean(item.isUnplanned),
+        executionMode: item.executionMode === 'parallel' ? 'parallel' : 'focused',
+        deviationReason: item.deviationReason || null,
+        notes: item.notes || 'Criado com a Tine',
+      });
+      createdCount += 1;
+    }
+
+    // 2. Editar / reagendar blocos existentes
+    for (const edit of blocksToUpdate) {
+      if (!edit?.id) continue;
+      const payload = {};
+      if (edit.title) payload.title = edit.title;
+      if (edit.plannedStart) payload.planned_start = edit.plannedStart;
+      if (edit.plannedMinutes !== undefined) payload.planned_minutes = Number(edit.plannedMinutes);
+      if (edit.actualMinutes !== undefined) payload.actual_minutes = Number(edit.actualMinutes);
+      if (edit.date) payload.date = edit.date;
+
+      if (Object.keys(payload).length > 0) {
+        await updateBlock(edit.id, payload);
+        updatedCount += 1;
       }
     }
+
+    // 3. Excluir blocos solicitados
+    for (const delId of blocksToDelete) {
+      if (delId) {
+        await deleteBlock(delId);
+        deletedCount += 1;
+      }
+    }
+
+    const actionParts = [];
+    if (createdCount) actionParts.push(`${createdCount} criado(s)`);
+    if (updatedCount) actionParts.push(`${updatedCount} reagendado(s)`);
+    if (deletedCount) actionParts.push(`${deletedCount} removido(s)`);
 
     const tineMsgId = generateUUID();
     const tineMsg = {
       id: tineMsgId,
       sender: 'tine',
       text: reply,
-      createdCount,
+      actionSummary: actionParts.join(' • '),
     };
     const finalList = [...updated, tineMsg];
 
@@ -195,7 +233,7 @@ export default function TineChatScreen() {
                   {visibleText}
                 </Text>
 
-                {!isTypingNow && item.createdCount > 0 ? (
+                {!isTypingNow && item.actionSummary ? (
                   <View
                     style={[
                       styles.syncBadge,
@@ -204,9 +242,7 @@ export default function TineChatScreen() {
                   >
                     <Ionicons name="checkmark-circle" size={14} color={colors.success} />
                     <Text style={[styles.syncBadgeText, { color: colors.success, fontSize: fs(11) }]}>
-                      {item.createdCount === 1
-                        ? 'Já coloquei na aba Hoje'
-                        : `${item.createdCount} itens já estão na aba Hoje`}
+                      Rotina atualizada: {item.actionSummary}
                     </Text>
                   </View>
                 ) : null}

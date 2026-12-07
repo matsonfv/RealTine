@@ -1,68 +1,117 @@
 import { DEFAULT_CATEGORIES } from '../data/defaultData';
-import { calculateRealismIndex, formatMinutes, getTodayISO } from '../utils/helpers';
+import {
+  calculateRealismIndex,
+  filterBlocksByLastDays,
+  formatMinutes,
+  getCategoryAnalytics,
+  getEnergyByCategory,
+  getTodayISO,
+} from '../utils/helpers';
 
 const GEMINI_API_KEY = process.env.EXPO_PUBLIC_GEMINI_API_KEY || '';
 const GEMINI_ENDPOINT =
   'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
 
-function buildRoutineContext(blocks) {
-  const today = getTodayISO();
-  const todayBlocks = blocks.filter((b) => b.date === today);
+function buildMultiDayContext(blocks = [], activeDate = getTodayISO()) {
+  const dayBlocks = blocks.filter((b) => b.date === activeDate);
+  const weekBlocks = filterBlocksByLastDays(blocks, 7);
 
-  if (todayBlocks.length === 0) {
-    return `Data de hoje: ${today}. O usuário ainda não cadastrou blocos hoje.`;
-  }
+  const dayLines = dayBlocks.length
+    ? dayBlocks.map((b) => {
+        const diff = (b.actual_minutes || 0) - (b.planned_minutes || 0);
+        return `- [id=${b.id}] (${b.planned_start}) [${b.category}] "${b.title}" | Previsto: ${b.planned_minutes}m | Feito: ${b.actual_minutes}m (diff ${diff}m) | Status: ${b.status}${b.deviation_reason ? ` | Motivo: ${b.deviation_reason}` : ''}`;
+      })
+    : ['Nenhum bloco cadastrado nesta data.'];
 
-  const realism = calculateRealismIndex(todayBlocks);
-  const lines = todayBlocks.map((b) => {
-    const diff = (b.actual_minutes || 0) - (b.planned_minutes || 0);
-    const diffText = diff === 0 ? 'exato' : diff > 0 ? `+${diff}min além` : `${diff}min abaixo`;
-    return `- [${b.category}] ${b.title} (${b.planned_start}): Planejado ${formatMinutes(b.planned_minutes)} | Real ${formatMinutes(b.actual_minutes)} (${diffText}) | Status: ${b.status}${b.deviation_reason ? ` | Motivo: ${b.deviation_reason}` : ''}`;
-  });
+  const weekRealism = calculateRealismIndex(weekBlocks);
+  const catStats = getCategoryAnalytics(weekBlocks)
+    .map((c) => `${c.name}: previsto ${formatMinutes(c.planned)} / real ${formatMinutes(c.actual)}${c.factor ? ` (${c.factor}x)` : ''}`)
+    .join('; ');
 
-  return `Data: ${today}\nÍndice de Realismo de hoje: ${realism}%\nBlocos registrados:\n${lines.join('\n')}`;
+  const energySummary = getEnergyByCategory(weekBlocks)
+    .map((e) => `${e.name}: ${e.avg}/3 (${e.impact})`)
+    .join('; ');
+
+  const reasonCounts = weekBlocks.reduce((acc, b) => {
+    if (b.deviation_reason) acc[b.deviation_reason] = (acc[b.deviation_reason] || 0) + 1;
+    return acc;
+  }, {});
+  const topReasons = Object.entries(reasonCounts)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 3)
+    .map(([r, c]) => `${r} (${c}x)`)
+    .join(', ');
+
+  return `DATA ATIVA NA TELA: ${activeDate} (Hoje real: ${getTodayISO()})
+BLOCOS DO DIA ATIVO (use exatamente o "id" ao editar/reagendar/excluir):
+${dayLines.join('\n')}
+
+RESUMO DOS ÚLTIMOS 7 DIAS (${weekBlocks.length} registros):
+- Realismo semanal: ${weekRealism}%
+- Por categoria: ${catStats || 'sem dados suficientes'}
+- Energia por categoria: ${energySummary || 'sem check-ins de energia'}
+- Maiores causas de desvio na semana: ${topReasons || 'nenhum motivo registrado'}`;
 }
 
-export async function askTine(userMessage, blocks = [], chatHistory = []) {
+export async function askTine(
+  userMessage,
+  blocks = [],
+  chatHistory = [],
+  activeDate = getTodayISO()
+) {
   if (!GEMINI_API_KEY || GEMINI_API_KEY.includes('SUA_CHAVE')) {
     return {
       reply:
-        'Minha chave da API Gemini ainda não foi configurada no .env (EXPO_PUBLIC_GEMINI_API_KEY). Gere uma chave gratuita no Google AI Studio e rode "npx expo start -c".',
+        'Configure sua chave gratuita da API Gemini no arquivo .env (EXPO_PUBLIC_GEMINI_API_KEY) e reinicie com "npx expo start -c".',
       blocksToCreate: [],
+      blocksToUpdate: [],
+      blocksToDelete: [],
     };
   }
 
   const validCategories = DEFAULT_CATEGORIES.map((c) => c.name).join(', ');
-  const routineSummary = buildRoutineContext(blocks);
+  const contextText = buildMultiDayContext(blocks, activeDate);
 
-  const systemPrompt = `Você é a Tine, agente de IA embarcada no aplicativo RealTine.
-Seu papel: auditora de rotina pessoal — direta, empática e prática. Responda em português do Brasil.
+  const systemPrompt = `Você é a Tine 2.0, agente de IA embarcada no aplicativo RealTine.
+Tom de voz: direto, leve, empático e baseado em dados reais (em português do Brasil).
 
-REGRA DE RESPOSTA OBRIGATÓRIA (JSON):
-Retorne SEMPRE um JSON válido neste formato exato:
+RETORNE SEMPRE UM JSON VÁLIDO NESTE FORMATO EXATO:
 {
-  "reply": "Sua resposta objetiva ao usuário",
+  "reply": "Resposta clara e objetiva ao usuário",
   "blocksToCreate": [
     {
-      "title": "Nome da atividade",
-      "category": "Escolha apenas entre: ${validCategories}",
-      "plannedStart": "HH:MM (ex: 14:00)",
+      "title": "Nome",
+      "category": "Escolha entre: ${validCategories}",
+      "date": "YYYY-MM-DD (opcional, padrão data ativa)",
+      "plannedStart": "HH:MM",
       "plannedMinutes": 45,
       "actualMinutes": 0,
       "isUnplanned": false,
+      "executionMode": "focused",
       "deviationReason": null,
       "notes": ""
     }
-  ]
+  ],
+  "blocksToUpdate": [
+    {
+      "id": "UUID exato do bloco listado no contexto",
+      "title": "opcional",
+      "plannedStart": "HH:MM opcional",
+      "plannedMinutes": 60,
+      "actualMinutes": 0,
+      "date": "YYYY-MM-DD opcional"
+    }
+  ],
+  "blocksToDelete": ["UUID exato do bloco a excluir"]
 }
 
-REGRAS DE CRIAÇÃO:
-- Se o usuário apenas fizer uma pergunta ou pedir análise, retorne "blocksToCreate": [].
-- Se o usuário pedir para criar, agendar, adicionar ou registrar uma ou mais atividades (ex: "crie um bloco de estudo às 19h por 1h" ou "estudei 50 min em vez de 30 min porque me distraí"), preencha "blocksToCreate" corretamente e confirme na "reply" que já adicionou à aba Hoje.
-- Se não for informado um horário, estime um horário coerente no formato HH:MM.
+REGRAS IMPORTANTES:
+- Se for apenas uma pergunta ou pedido de diagnóstico semanal, deixe os 3 arrays vazios [].
+- Para reagendar/empurrar tarefas (ex: "empurre minhas tarefas da tarde em 30 minutos"), calcule o novo horário HH:MM de cada bloco afetado e retorne em "blocksToUpdate" usando o "id" exato do contexto.
+- Para excluir uma atividade específica, retorne o "id" exato em "blocksToDelete".
+- Nunca invente IDs que não estejam listados no contexto abaixo.
 
-DADOS REAIS DO USUÁRIO HOJE:
-${routineSummary}`;
+${contextText}`;
 
   const recentHistory = chatHistory.slice(-6).map((msg) => ({
     role: msg.sender === 'user' ? 'user' : 'model',
@@ -75,9 +124,7 @@ ${routineSummary}`;
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         system_instruction: { parts: [{ text: systemPrompt }] },
-        generationConfig: {
-          responseMimeType: 'application/json',
-        },
+        generationConfig: { responseMimeType: 'application/json' },
         contents: [...recentHistory, { role: 'user', parts: [{ text: userMessage }] }],
       }),
     });
@@ -93,17 +140,26 @@ ${routineSummary}`;
     try {
       const parsed = JSON.parse(cleaned);
       return {
-        reply: parsed.reply || 'Pronto! Analisei sua solicitação.',
+        reply: parsed.reply || 'Pronto!',
         blocksToCreate: Array.isArray(parsed.blocksToCreate) ? parsed.blocksToCreate : [],
+        blocksToUpdate: Array.isArray(parsed.blocksToUpdate) ? parsed.blocksToUpdate : [],
+        blocksToDelete: Array.isArray(parsed.blocksToDelete) ? parsed.blocksToDelete : [],
       };
     } catch {
-      return { reply: rawText || 'Não consegui processar agora.', blocksToCreate: [] };
+      return {
+        reply: rawText || 'Não consegui estruturar a resposta agora.',
+        blocksToCreate: [],
+        blocksToUpdate: [],
+        blocksToDelete: [],
+      };
     }
   } catch (error) {
-    console.error('Erro na agente Tine:', error);
+    console.error('Erro na agente Tine 2.0:', error);
     return {
-      reply: `Tive um problema para responder agora (${error.message}). Verifique sua conexão.`,
+      reply: `Tive um problema pra responder agora (${error.message}).`,
       blocksToCreate: [],
+      blocksToUpdate: [],
+      blocksToDelete: [],
     };
   }
 }

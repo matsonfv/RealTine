@@ -2,8 +2,10 @@ import React, { useEffect, useState } from 'react';
 import {
   Alert,
   Image,
+  Modal,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   TextInput,
   TouchableOpacity,
@@ -13,62 +15,68 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../contexts/AuthContext';
+import { useTheme, ACCENT_THEMES, AVATAR_ICONS, FONT_SCALE_OPTIONS } from '../contexts/ThemeContext';
 import { useRoutine } from '../contexts/RoutineContext';
-import {
-  AVATAR_ICONS,
-  FONT_SCALE_OPTIONS,
-  THEME_PRESETS,
-  useTheme,
-} from '../contexts/ThemeContext';
-import { storageService } from '../services/storageService';
 import CustomButton from '../components/CustomButton';
 import AnimatedScreen from '../components/AnimatedScreen';
-import DeleteAccountModal from '../components/DeleteAccountModal';
-import { useIntro } from '../contexts/IntroContext';
 
 export default function ProfileScreen() {
-  const { user, signOut, deleteAccount } = useAuth();
-  const { syncing, refreshBlocks, scheduleSettings, updateScheduleSettings } = useRoutine();
-  const { colors, accentColor, avatar, fontScale, fs, saveAllPreferences } = useTheme();
-  const { replayIntro } = useIntro();
+  const { user, signOut, deleteAccountWithPassword } = useAuth();
+  const { colors, accentId, setAccentId, avatar, setAvatar, fontScale, setFontScale, fs } = useTheme();
+  const {
+    scheduleSettings,
+    updateScheduleSettings,
+    notificationsEnabled,
+    shutdownReminderHour,
+    gcalIcsUrl,
+    updateNotificationSettings,
+    importFromGoogleCalendar,
+  } = useRoutine();
 
-  // Estados de rascunho: selecionar icone/cor/fonte NAO sobrescreve nada ate clicar em "Salvar"
-  const [draftColor, setDraftColor] = useState(accentColor);
+  const displayName = user?.user_metadata?.display_name || 'Usuário RealTine';
+  const email = user?.email || 'sem-email@realtine.app';
+
+  const [draftAccentId, setDraftAccentId] = useState(accentId);
   const [draftAvatar, setDraftAvatar] = useState(avatar);
   const [draftFontScale, setDraftFontScale] = useState(fontScale);
+  const [startHour, setStartHour] = useState(String(scheduleSettings.dayStartHour));
+  const [endHour, setEndHour] = useState(String(scheduleSettings.dayEndHour));
+  const [dailyLimit, setDailyLimit] = useState(String(scheduleSettings.dailyLimitMinutes));
+  const [notifOn, setNotifOn] = useState(notificationsEnabled);
+  const [notifHour, setNotifHour] = useState(shutdownReminderHour);
+  const [icsInput, setIcsInput] = useState(gcalIcsUrl);
+  const [importingCal, setImportingCal] = useState(false);
 
-  const [dayStart, setDayStart] = useState(scheduleSettings.dayStartHour);
-  const [dayEnd, setDayEnd] = useState(scheduleSettings.dayEndHour);
-  const [limitHours, setLimitHours] = useState(String(Math.round(scheduleSettings.dailyLimitMinutes / 60)));
-
-  const [saving, setSaving] = useState(false);
-  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteModalVisible, setDeleteModalVisible] = useState(false);
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
-    setDraftColor(accentColor);
+    setDraftAccentId(accentId);
     setDraftAvatar(avatar);
     setDraftFontScale(fontScale);
-  }, [accentColor, avatar, fontScale]);
+    setStartHour(String(scheduleSettings.dayStartHour));
+    setEndHour(String(scheduleSettings.dayEndHour));
+    setDailyLimit(String(scheduleSettings.dailyLimitMinutes));
+    setNotifOn(notificationsEnabled);
+    setNotifHour(shutdownReminderHour);
+    setIcsInput(gcalIcsUrl);
+  }, [
+    accentId,
+    avatar,
+    fontScale,
+    scheduleSettings,
+    notificationsEnabled,
+    shutdownReminderHour,
+    gcalIcsUrl,
+  ]);
 
-  useEffect(() => {
-    setDayStart(scheduleSettings.dayStartHour);
-    setDayEnd(scheduleSettings.dayEndHour);
-    setLimitHours(String(Math.round(scheduleSettings.dailyLimitMinutes / 60)));
-  }, [scheduleSettings]);
+  const activeDraftAccent = ACCENT_THEMES.find((t) => t.id === draftAccentId) || ACCENT_THEMES[0];
 
-  const hasUnsavedChanges =
-    draftColor !== accentColor ||
-    draftFontScale !== fontScale ||
-    draftAvatar.type !== avatar.type ||
-    draftAvatar.value !== avatar.value ||
-    dayStart !== scheduleSettings.dayStartHour ||
-    dayEnd !== scheduleSettings.dayEndHour ||
-    Number(limitHours) * 60 !== scheduleSettings.dailyLimitMinutes;
-
-  async function handlePickPhoto() {
+  async function pickPhotoFromGallery() {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
     if (!permission.granted) {
-      Alert.alert('Permissão necessária', 'Libere o acesso à galeria pra escolher sua foto.');
+      Alert.alert('Permissão necessária', 'Permita o acesso às fotos para escolher sua imagem de perfil.');
       return;
     }
 
@@ -76,125 +84,123 @@ export default function ProfileScreen() {
       mediaTypes: ['images'],
       allowsEditing: true,
       aspect: [1, 1],
-      quality: 0.4,
-      base64: true,
+      quality: 0.7,
     });
 
-    if (!result.canceled && result.assets?.[0]) {
-      const asset = result.assets[0];
-      const photoValue = asset.base64
-        ? `data:image/jpeg;base64,${asset.base64}`
-        : asset.uri;
-      setDraftAvatar({ type: 'photo', value: photoValue });
+    if (!result.canceled && result.assets?.[0]?.uri) {
+      setDraftAvatar({ type: 'photo', value: result.assets[0].uri });
     }
   }
 
-  async function handleSaveProfile() {
-    setSaving(true);
-    await Promise.all([
-      saveAllPreferences({
-        nextColor: draftColor,
-        nextAvatar: draftAvatar,
-        nextFontScale: draftFontScale,
-      }),
-      updateScheduleSettings({
-        dayStartHour: dayStart,
-        dayEndHour: dayEnd,
-        dailyLimitMinutes: Math.max(1, Number(limitHours) || 8) * 60,
-      }),
-    ]);
-    setSaving(false);
-    Alert.alert('Tudo salvo!', 'Suas alterações de perfil e rotina já estão aplicadas.');
+  async function handleSavePreferences() {
+    const parsedStart = Math.max(0, Math.min(23, Number(startHour) || 6));
+    const parsedEnd = Math.max(parsedStart + 1, Math.min(24, Number(endHour) || 23));
+    const parsedLimit = Math.max(30, Math.min(960, Number(dailyLimit) || 480));
+
+    setAccentId(draftAccentId);
+    await setAvatar(draftAvatar);
+    setFontScale(draftFontScale);
+    await updateScheduleSettings({
+      dayStartHour: parsedStart,
+      dayEndHour: parsedEnd,
+      dailyLimitMinutes: parsedLimit,
+    });
+    await updateNotificationSettings(notifOn, notifHour.trim() || '21:30');
+
+    Alert.alert('Preferências salvas', 'Seu visual, janela do dia, alertas e avatar foram atualizados.');
   }
 
-  async function handleClearRoutineCache() {
-    await storageService.clearRoutineCacheOnly(user?.id);
-    await refreshBlocks();
-    replayIntro(); // Roda a animacao de abertura novamente ao reiniciar apos limpar o cache
+  async function handleImportCalendar() {
+    if (!icsInput.trim()) {
+      Alert.alert('Cole seu link iCal', 'Copie o endereço secreto .ics nas configurações do Google Calendar.');
+      return;
+    }
+
+    setImportingCal(true);
+    try {
+      const count = await importFromGoogleCalendar(icsInput);
+      Alert.alert(
+        'Agenda sincronizada!',
+        count > 0
+          ? `${count} compromisso(s) importado(s) para os próximos 7 dias.`
+          : 'Nenhum compromisso novo encontrado (tudo já estava sincronizado).'
+      );
+    } catch (err) {
+      Alert.alert('Erro na importação', err.message);
+    } finally {
+      setImportingCal(false);
+    }
   }
 
-  function handleClearTineChat() {
-    Alert.alert(
-      'Apagar conversa com a Tine?',
-      'Isso limpa apenas as mensagens trocadas no chat da Tine neste aparelho.',
-      [
-        { text: 'Cancelar', style: 'cancel' },
-        {
-          text: 'Apagar chat',
-          style: 'destructive',
-          onPress: async () => {
-            await storageService.clearTineHistory(user?.id);
-            Alert.alert('Pronto', 'Histórico do chat da Tine apagado.');
-          },
-        },
-      ]
-    );
+  async function handleConfirmDeleteAccount() {
+    if (!confirmPassword) {
+      Alert.alert('Senha obrigatória', 'Digite sua senha atual para confirmar a exclusão da conta.');
+      return;
+    }
+
+    setDeleting(true);
+    const { error } = await deleteAccountWithPassword(confirmPassword);
+    setDeleting(false);
+
+    if (error) {
+      Alert.alert('Não foi possível excluir', error.message);
+      return;
+    }
+
+    setDeleteModalVisible(false);
+    setConfirmPassword('');
+    Alert.alert('Conta excluída', 'Sua conta e seus dados foram removidos.');
   }
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]} edges={['top']}>
       <AnimatedScreen>
         <ScrollView contentContainerStyle={styles.container}>
-          <Text style={[styles.title, { color: colors.textPrimary, fontSize: fs(25) }]}>
-            Perfil e Ajustes
-          </Text>
+          <Text style={[styles.title, { color: colors.textPrimary, fontSize: fs(24) }]}>Perfil</Text>
 
-          {/* Card de Preview do Avatar */}
-          <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <View style={[styles.profileCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             {draftAvatar.type === 'photo' ? (
               <Image
                 source={{ uri: draftAvatar.value }}
-                style={[styles.avatarPhoto, { borderColor: draftColor }]}
+                style={[styles.avatarLargeImg, { borderColor: activeDraftAccent.primary }]}
               />
             ) : (
-              <View style={[styles.avatarCircle, { backgroundColor: colors.background, borderColor: draftColor }]}>
-                <Ionicons name={draftAvatar.value} size={44} color={draftColor} />
+              <View
+                style={[
+                  styles.avatarLargeBox,
+                  { backgroundColor: colors.surfaceLight, borderColor: activeDraftAccent.primary },
+                ]}
+              >
+                <Ionicons name={draftAvatar.value} size={34} color={activeDraftAccent.primary} />
               </View>
             )}
-
-            {hasUnsavedChanges ? (
-              <Text style={[styles.previewTag, { color: colors.warning, fontSize: fs(11) }]}>
-                Pré-visualização • clique em Salvar abaixo pra aplicar
-              </Text>
-            ) : null}
-
-            <Text style={[styles.name, { color: colors.textPrimary, fontSize: fs(18) }]}>
-              {user?.user_metadata?.display_name || 'Usuário RealTine'}
-            </Text>
-            <Text style={[styles.email, { color: colors.textSecondary, fontSize: fs(13) }]}>
-              {user?.email}
-            </Text>
-
-            <View style={styles.photoActions}>
-              <TouchableOpacity
-                onPress={handlePickPhoto}
-                style={[styles.photoBtn, { borderColor: draftColor, backgroundColor: `${draftColor}20` }]}
-              >
-                <Ionicons name="image-outline" size={16} color={draftColor} />
-                <Text style={{ color: draftColor, fontWeight: '700', fontSize: fs(12) }}>
-                  Foto da galeria
-                </Text>
-              </TouchableOpacity>
-
-              {avatar.type === 'photo' && draftAvatar.type === 'icon' ? (
-                <TouchableOpacity
-                  onPress={() => setDraftAvatar(avatar)}
-                  style={[styles.photoBtn, { borderColor: colors.border }]}
-                >
-                  <Text style={{ color: colors.textSecondary, fontWeight: '600', fontSize: fs(12) }}>
-                    Manter minha foto
-                  </Text>
-                </TouchableOpacity>
-              ) : null}
+            <View style={{ flex: 1 }}>
+              <Text style={[styles.name, { color: colors.textPrimary, fontSize: fs(18) }]}>{displayName}</Text>
+              <Text style={[styles.email, { color: colors.textSecondary, fontSize: fs(13) }]}>{email}</Text>
             </View>
           </View>
 
-          {/* Icones Predefinidos (apenas pre-seleciona, nao substitui sem Salvar) */}
           <View style={[styles.section, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(15) }]}>
-              Ícones predefinidos
+              Avatar do perfil
             </Text>
-            <View style={styles.iconsGrid}>
+            <View style={styles.avatarRow}>
+              <TouchableOpacity
+                onPress={pickPhotoFromGallery}
+                style={[
+                  styles.photoBtn,
+                  {
+                    backgroundColor: colors.background,
+                    borderColor: draftAvatar.type === 'photo' ? activeDraftAccent.primary : colors.border,
+                  },
+                ]}
+              >
+                <Ionicons name="camera-outline" size={20} color={activeDraftAccent.primary} />
+                <Text style={{ color: colors.textPrimary, fontSize: fs(12), fontWeight: '700' }}>
+                  Foto
+                </Text>
+              </TouchableOpacity>
+
               {AVATAR_ICONS.map((iconName) => {
                 const selected = draftAvatar.type === 'icon' && draftAvatar.value === iconName;
                 return (
@@ -205,14 +211,14 @@ export default function ProfileScreen() {
                       styles.iconChoice,
                       {
                         backgroundColor: colors.background,
-                        borderColor: selected ? draftColor : colors.border,
+                        borderColor: selected ? activeDraftAccent.primary : colors.border,
                       },
                     ]}
                   >
                     <Ionicons
                       name={iconName}
-                      size={23}
-                      color={selected ? draftColor : colors.textSecondary}
+                      size={20}
+                      color={selected ? activeDraftAccent.primary : colors.textSecondary}
                     />
                   </TouchableOpacity>
                 );
@@ -220,34 +226,68 @@ export default function ProfileScreen() {
             </View>
           </View>
 
-          {/* Tamanho da Letra de todo o App */}
           <View style={[styles.section, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(15) }]}>
-              Tamanho da letra no app
+              Cor de destaque do app
             </Text>
-            <View style={styles.scaleRow}>
-              {FONT_SCALE_OPTIONS.map((opt) => {
-                const active = draftFontScale === opt.value;
+            <View style={styles.themeGrid}>
+              {ACCENT_THEMES.map((theme) => {
+                const active = theme.id === draftAccentId;
                 return (
                   <TouchableOpacity
-                    key={opt.label}
-                    onPress={() => setDraftFontScale(opt.value)}
+                    key={theme.id}
+                    onPress={() => setDraftAccentId(theme.id)}
                     style={[
-                      styles.scaleBtn,
+                      styles.themeChip,
                       {
-                        backgroundColor: active ? `${draftColor}22` : colors.background,
-                        borderColor: active ? draftColor : colors.border,
+                        backgroundColor: colors.background,
+                        borderColor: active ? theme.primary : colors.border,
+                      },
+                    ]}
+                  >
+                    <View style={[styles.swatch, { backgroundColor: theme.primary }]} />
+                    <Text
+                      style={{
+                        color: active ? colors.textPrimary : colors.textSecondary,
+                        fontWeight: active ? '700' : '500',
+                        fontSize: fs(13),
+                      }}
+                    >
+                      {theme.name}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+
+          <View style={[styles.section, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(15) }]}>
+              Tamanho da fonte
+            </Text>
+            <View style={styles.fontRow}>
+              {FONT_SCALE_OPTIONS.map((opt) => {
+                const active = Math.abs(draftFontScale - opt.scale) < 0.01;
+                return (
+                  <TouchableOpacity
+                    key={opt.id}
+                    onPress={() => setDraftFontScale(opt.scale)}
+                    style={[
+                      styles.fontChip,
+                      {
+                        backgroundColor: active ? `${activeDraftAccent.primary}22` : colors.background,
+                        borderColor: active ? activeDraftAccent.primary : colors.border,
                       },
                     ]}
                   >
                     <Text
                       style={{
-                        color: active ? draftColor : colors.textPrimary,
+                        color: active ? activeDraftAccent.primary : colors.textPrimary,
                         fontWeight: '700',
-                        fontSize: Math.round(13 * opt.value),
+                        fontSize: fs(13),
                       }}
                     >
-                      Aa {opt.label}
+                      {opt.label}
                     </Text>
                   </TouchableOpacity>
                 );
@@ -255,137 +295,227 @@ export default function ProfileScreen() {
             </View>
           </View>
 
-          {/* Cor Principal */}
           <View style={[styles.section, { backgroundColor: colors.surface, borderColor: colors.border }]}>
             <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(15) }]}>
-              Cor principal do aplicativo
-            </Text>
-            <View style={styles.colorsGrid}>
-              {THEME_PRESETS.map((preset) => {
-                const active = draftColor === preset.hex;
-                return (
-                  <TouchableOpacity
-                    key={preset.hex}
-                    onPress={() => setDraftColor(preset.hex)}
-                    style={[
-                      styles.colorChip,
-                      { backgroundColor: colors.background, borderColor: active ? preset.hex : colors.border },
-                    ]}
-                  >
-                    <View style={[styles.colorDot, { backgroundColor: preset.hex }]} />
-                    <Text style={{ color: colors.textPrimary, fontWeight: '600', fontSize: fs(12) }}>
-                      {preset.name}
-                    </Text>
-                  </TouchableOpacity>
-                );
-              })}
-            </View>
-          </View>
-
-          {/* Janela Horaria e Limite Realista (Sprint 3) */}
-          <View style={[styles.section, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-            <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(15) }]}>
-              Sua janela diária e limite realista
+              Janela do dia e limite realista
             </Text>
             <View style={styles.scheduleRow}>
               <View style={{ flex: 1 }}>
-                <Text style={{ color: colors.textSecondary, fontSize: fs(12), marginBottom: 4 }}>Início</Text>
+                <Text style={[styles.smallLabel, { color: colors.textSecondary, fontSize: fs(11) }]}>
+                  Início (h)
+                </Text>
                 <TextInput
-                  style={[styles.input, { backgroundColor: colors.background, borderColor: colors.border, color: colors.textPrimary, fontSize: fs(14) }]}
-                  value={dayStart}
-                  onChangeText={setDayStart}
-                  placeholder="07:00"
-                />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: colors.textSecondary, fontSize: fs(12), marginBottom: 4 }}>Fim</Text>
-                <TextInput
-                  style={[styles.input, { backgroundColor: colors.background, borderColor: colors.border, color: colors.textPrimary, fontSize: fs(14) }]}
-                  value={dayEnd}
-                  onChangeText={setDayEnd}
-                  placeholder="23:00"
-                />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={{ color: colors.textSecondary, fontSize: fs(12), marginBottom: 4 }}>Limite (h)</Text>
-                <TextInput
-                  style={[styles.input, { backgroundColor: colors.background, borderColor: colors.border, color: colors.textPrimary, fontSize: fs(14) }]}
-                  value={limitHours}
-                  onChangeText={setLimitHours}
+                  style={[
+                    styles.input,
+                    { backgroundColor: colors.background, borderColor: colors.border, color: colors.textPrimary, fontSize: fs(14) },
+                  ]}
                   keyboardType="numeric"
-                  placeholder="8"
+                  value={startHour}
+                  onChangeText={setStartHour}
+                />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.smallLabel, { color: colors.textSecondary, fontSize: fs(11) }]}>
+                  Fim (h)
+                </Text>
+                <TextInput
+                  style={[
+                    styles.input,
+                    { backgroundColor: colors.background, borderColor: colors.border, color: colors.textPrimary, fontSize: fs(14) },
+                  ]}
+                  keyboardType="numeric"
+                  value={endHour}
+                  onChangeText={setEndHour}
+                />
+              </View>
+              <View style={{ flex: 1.3 }}>
+                <Text style={[styles.smallLabel, { color: colors.textSecondary, fontSize: fs(11) }]}>
+                  Limite (min)
+                </Text>
+                <TextInput
+                  style={[
+                    styles.input,
+                    { backgroundColor: colors.background, borderColor: colors.border, color: colors.textPrimary, fontSize: fs(14) },
+                  ]}
+                  keyboardType="numeric"
+                  value={dailyLimit}
+                  onChangeText={setDailyLimit}
                 />
               </View>
             </View>
           </View>
 
-          {/* Botao explicito para salvar tudo */}
-          <CustomButton
-            title={hasUnsavedChanges ? 'Salvar alterações' : 'Tudo salvo'}
-            onPress={handleSaveProfile}
-            loading={saving}
-            disabled={!hasUnsavedChanges}
-            style={{ marginBottom: 12 }}
-          />
+          <View style={[styles.section, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(15) }]}>
+              Check-ins e lembretes locais
+            </Text>
+            <View style={styles.switchLine}>
+              <Text style={{ color: colors.textSecondary, fontSize: fs(13), flex: 1, paddingRight: 10 }}>
+                Avisar 5 min antes, 10 min após o fim e lembrar do fechamento
+              </Text>
+              <Switch
+                value={notifOn}
+                onValueChange={setNotifOn}
+                trackColor={{ false: colors.border, true: activeDraftAccent.primary }}
+              />
+            </View>
+            {notifOn ? (
+              <View style={styles.reminderHourRow}>
+                <Text style={{ color: colors.textSecondary, fontSize: fs(13) }}>
+                  Lembrete de fechamento:
+                </Text>
+                <TextInput
+                  style={[
+                    styles.input,
+                    {
+                      width: 92,
+                      backgroundColor: colors.background,
+                      borderColor: colors.border,
+                      color: colors.textPrimary,
+                      fontSize: fs(14),
+                    },
+                  ]}
+                  value={notifHour}
+                  onChangeText={setNotifHour}
+                  placeholder="21:30"
+                  placeholderTextColor={colors.textSecondary}
+                />
+              </View>
+            ) : null}
+          </View>
 
-          <CustomButton
-            title={syncing ? 'Atualizando...' : 'Atualizar dados do app'}
-            variant="outline"
-            onPress={refreshBlocks}
-            loading={syncing}
-            style={{ marginBottom: 10 }}
-          />
-          <CustomButton
-            title="Limpar cache da rotina"
-            variant="outline"
-            onPress={handleClearRoutineCache}
-            style={{ marginBottom: 10 }}
-          />
-          <CustomButton
-            title="Apagar histórico da Tine"
-            variant="outline"
-            onPress={handleClearTineChat}
-            style={{ marginBottom: 10 }}
-          />
-          <CustomButton title="Sair da conta" variant="outline" onPress={signOut} style={{ marginBottom: 10 }} />
-          <CustomButton
-            title="Excluir minha conta"
-            variant="danger"
-            onPress={() => setDeleteModalOpen(true)}
-          />
+          <View style={[styles.section, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(15) }]}>
+              Importar Google Calendar
+            </Text>
+            <Text style={{ color: colors.textSecondary, fontSize: fs(12), marginBottom: 10, lineHeight: 18 }}>
+              Cole o endereço iCal (.ics) da sua agenda para puxar compromissos fixos dos próximos 7 dias automaticamente.
+            </Text>
+            <TextInput
+              style={[
+                styles.input,
+                {
+                  textAlign: 'left',
+                  backgroundColor: colors.background,
+                  borderColor: colors.border,
+                  color: colors.textPrimary,
+                  fontSize: fs(13),
+                  marginBottom: 10,
+                },
+              ]}
+              placeholder="https://calendar.google.com/calendar/ical/..."
+              placeholderTextColor={colors.textSecondary}
+              autoCapitalize="none"
+              value={icsInput}
+              onChangeText={setIcsInput}
+            />
+            <CustomButton
+              title={importingCal ? 'Importando agenda...' : 'Sincronizar compromissos'}
+              variant="outline"
+              onPress={handleImportCalendar}
+              loading={importingCal}
+            />
+          </View>
+
+          <CustomButton title="Salvar alterações" onPress={handleSavePreferences} />
+
+          <CustomButton title="Sair da conta" variant="outline" onPress={signOut} />
+
+          <TouchableOpacity onPress={() => setDeleteModalVisible(true)} style={styles.deleteAccountBtn}>
+            <Text style={[styles.deleteAccountText, { color: colors.danger, fontSize: fs(13) }]}>
+              Excluir minha conta permanentemente
+            </Text>
+          </TouchableOpacity>
         </ScrollView>
-
-        <DeleteAccountModal
-          visible={deleteModalOpen}
-          onConfirmDelete={deleteAccount}
-          onClose={() => setDeleteModalOpen(false)}
-        />
       </AnimatedScreen>
+
+      <Modal
+        visible={deleteModalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setDeleteModalVisible(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.modalTitle, { color: colors.danger, fontSize: fs(18) }]}>
+              Confirmar exclusão da conta
+            </Text>
+            <Text style={[styles.modalDesc, { color: colors.textSecondary, fontSize: fs(13) }]}>
+              Essa ação apaga permanentemente seu perfil e suas atividades. Digite sua senha para confirmar:
+            </Text>
+
+            <TextInput
+              style={[
+                styles.passwordInput,
+                {
+                  backgroundColor: colors.background,
+                  borderColor: colors.border,
+                  color: colors.textPrimary,
+                  fontSize: fs(15),
+                },
+              ]}
+              placeholder="Sua senha atual"
+              placeholderTextColor={colors.textSecondary}
+              secureTextEntry
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+            />
+
+            <CustomButton
+              title={deleting ? 'Excluindo...' : 'Excluir permanentemente'}
+              variant="danger"
+              onPress={handleConfirmDeleteAccount}
+              loading={deleting}
+            />
+
+            <TouchableOpacity
+              onPress={() => {
+                setDeleteModalVisible(false);
+                setConfirmPassword('');
+              }}
+              style={styles.cancelBtn}
+            >
+              <Text style={{ color: colors.textSecondary, fontSize: fs(13), fontWeight: '600' }}>
+                Cancelar
+              </Text>
+            </TouchableOpacity>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  container: { padding: 20, paddingBottom: 140 },
-  title: { fontWeight: '800', marginBottom: 16 },
-  card: { borderRadius: 16, padding: 18, alignItems: 'center', borderWidth: 1, marginBottom: 14 },
-  avatarPhoto: { width: 82, height: 82, borderRadius: 41, borderWidth: 2 },
-  avatarCircle: { width: 82, height: 82, borderRadius: 41, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
-  previewTag: { marginTop: 8, fontWeight: '700' },
-  name: { fontWeight: '800', marginTop: 8 },
+  container: { padding: 20, gap: 16, paddingBottom: 130 },
+  title: { fontWeight: '800' },
+  profileCard: { flexDirection: 'row', alignItems: 'center', gap: 14, padding: 16, borderRadius: 16, borderWidth: 1 },
+  avatarLargeImg: { width: 64, height: 64, borderRadius: 32, borderWidth: 2 },
+  avatarLargeBox: { width: 64, height: 64, borderRadius: 32, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
+  name: { fontWeight: '800' },
   email: { marginTop: 2 },
-  photoActions: { flexDirection: 'row', gap: 8, marginTop: 12, flexWrap: 'wrap', justifyContent: 'center' },
-  photoBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, paddingVertical: 8, borderRadius: 99, borderWidth: 1 },
-  section: { borderRadius: 16, padding: 16, borderWidth: 1, marginBottom: 14 },
+  section: { borderRadius: 16, padding: 16, borderWidth: 1 },
   sectionTitle: { fontWeight: '700', marginBottom: 12 },
-  iconsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
-  iconChoice: { width: 46, height: 46, borderRadius: 12, borderWidth: 2, alignItems: 'center', justifyContent: 'center' },
-  scaleRow: { flexDirection: 'row', gap: 8 },
-  scaleBtn: { flex: 1, paddingVertical: 11, borderRadius: 10, borderWidth: 1.5, alignItems: 'center' },
-  colorsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
-  colorChip: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 9, borderRadius: 10, borderWidth: 1.5 },
-  colorDot: { width: 14, height: 14, borderRadius: 7 },
+  avatarRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  photoBtn: { flexDirection: 'row', alignItems: 'center', gap: 6, paddingHorizontal: 12, height: 42, borderRadius: 12, borderWidth: 1.5 },
+  iconChoice: { width: 42, height: 42, borderRadius: 12, borderWidth: 1.5, alignItems: 'center', justifyContent: 'center' },
+  themeGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  themeChip: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 12, paddingVertical: 10, borderRadius: 12, borderWidth: 1.5 },
+  swatch: { width: 16, height: 16, borderRadius: 8 },
+  fontRow: { flexDirection: 'row', gap: 8 },
+  fontChip: { flex: 1, paddingVertical: 10, borderRadius: 10, borderWidth: 1.5, alignItems: 'center' },
   scheduleRow: { flexDirection: 'row', gap: 10 },
-  input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 10, textAlign: 'center' },
+  smallLabel: { fontWeight: '600', marginBottom: 6 },
+  input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 9, textAlign: 'center', fontWeight: '700' },
+  switchLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 },
+  reminderHourRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  deleteAccountBtn: { marginTop: 6, alignItems: 'center', paddingVertical: 8 },
+  deleteAccountText: { fontWeight: '700', textDecorationLine: 'underline' },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', justifyContent: 'center', padding: 20 },
+  modalCard: { borderRadius: 18, padding: 20, borderWidth: 1, gap: 12 },
+  modalTitle: { fontWeight: '800' },
+  modalDesc: { lineHeight: 19 },
+  passwordInput: { borderWidth: 1, borderRadius: 12, paddingHorizontal: 14, paddingVertical: 12 },
+  cancelBtn: { alignItems: 'center', paddingVertical: 6 },
 });

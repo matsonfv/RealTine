@@ -1,8 +1,21 @@
-import React, { useState } from 'react';
-import { Modal, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import {
+  Alert,
+  Modal,
+  ScrollView,
+  StyleSheet,
+  Text,
+  TouchableOpacity,
+  View,
+} from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useTheme } from '../contexts/ThemeContext';
-import { calculateRealismIndex, formatMinutes } from '../utils/helpers';
+import {
+  calculateRealismIndex,
+  formatFriendlyDate,
+  formatMinutes,
+  getFocusedTotals,
+} from '../utils/helpers';
 import CustomButton from './CustomButton';
 
 export default function ShutdownRitualModal({
@@ -12,107 +25,161 @@ export default function ShutdownRitualModal({
   gaps = [],
   onFillGap,
   onMigrateUnfinished,
+  onFinishRitual,
   onClose,
 }) {
   const { colors, fs } = useTheme();
   const [step, setStep] = useState(1);
-  const [migratedCount, setMigratedCount] = useState(null);
+  const [migrating, setMigrating] = useState(false);
 
-  const realism = calculateRealismIndex(blocks);
-  const unfinished = blocks.filter((b) => b.status === 'planned' && (Number(b.actual_minutes) || 0) === 0);
-  const totalReal = blocks.reduce((acc, b) => acc + (Number(b.actual_minutes) || 0), 0);
+  const totals = useMemo(() => getFocusedTotals(blocks), [blocks]);
+  const realism = useMemo(() => calculateRealismIndex(blocks), [blocks]);
+
+  const unfinishedBlocks = useMemo(
+    () => blocks.filter((b) => b.status !== 'completed' && !b.is_unplanned),
+    [blocks]
+  );
 
   function resetAndClose() {
     setStep(1);
-    setMigratedCount(null);
     onClose();
   }
 
   async function handleMigrate() {
+    setMigrating(true);
     const count = await onMigrateUnfinished();
-    setMigratedCount(count);
+    setMigrating(false);
+    Alert.alert(
+      'Fechamento concluído',
+      count > 0
+        ? `${count} atividade(s) pendente(s) movida(s) para o dia seguinte.`
+        : 'Nenhuma atividade pendente para mover.'
+    );
+    onFinishRitual?.();
+    resetAndClose();
   }
 
   return (
     <Modal visible={visible} transparent animationType="slide" onRequestClose={resetAndClose}>
       <View style={styles.backdrop}>
         <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-          <View style={styles.topBar}>
-            <Text style={[styles.stepTag, { color: colors.primary, fontSize: fs(12) }]}>
-              FECHAMENTO DO DIA • PASSO {step} DE 3
-            </Text>
+          <View style={styles.topRow}>
+            <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
+              <Ionicons name="moon-outline" size={20} color={colors.primary} />
+              <Text style={[styles.title, { color: colors.textPrimary, fontSize: fs(17) }]}>
+                Fechamento • {formatFriendlyDate(dateISO)}
+              </Text>
+            </View>
             <TouchableOpacity onPress={resetAndClose}>
               <Ionicons name="close" size={22} color={colors.textSecondary} />
             </TouchableOpacity>
           </View>
 
+          <Text style={[styles.stepLabel, { color: colors.primary, fontSize: fs(12) }]}>
+            Passo {step} de 3
+          </Text>
+
           {step === 1 ? (
-            <View style={styles.body}>
-              <Text style={[styles.title, { color: colors.textPrimary, fontSize: fs(19) }]}>
-                1. Horários sem anotação
-              </Text>
-              <Text style={[styles.desc, { color: colors.textSecondary, fontSize: fs(13) }]}>
-                {gaps.length > 0
-                  ? `Encontramos ${gaps.length} espaço(s) vazio(s) em ${dateISO}. Quer anotar o primeiro ou seguir?`
-                  : 'Tudo preenchido! Nenhuma lacuna grande ficou aberta hoje.'}
+            <View style={{ gap: 12 }}>
+              <Text style={[styles.bodyText, { color: colors.textSecondary, fontSize: fs(13) }]}>
+                Veja como foi o dia sem julgamento: o objetivo é calibrar sua percepção de tempo.
               </Text>
 
-              {gaps.length > 0 ? (
-                <CustomButton
-                  title={`Anotar lacuna (${gaps[0].start} – ${gaps[0].end})`}
-                  variant="outline"
-                  onPress={() => {
-                    resetAndClose();
-                    onFillGap(gaps[0]);
-                  }}
-                />
-              ) : null}
+              <View style={[styles.statBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                <Text style={{ color: colors.textSecondary, fontSize: fs(12) }}>Tempo focado previsto</Text>
+                <Text style={{ color: colors.planned, fontWeight: '800', fontSize: fs(16) }}>
+                  {formatMinutes(totals.planned)}
+                </Text>
+              </View>
 
-              <CustomButton title="Próximo passo" onPress={() => setStep(2)} />
+              <View style={[styles.statBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                <Text style={{ color: colors.textSecondary, fontSize: fs(12) }}>Tempo focado realizado</Text>
+                <Text style={{ color: colors.primary, fontWeight: '800', fontSize: fs(16) }}>
+                  {formatMinutes(totals.actual)}
+                </Text>
+              </View>
+
+              <View style={[styles.statBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                <Text style={{ color: colors.textSecondary, fontSize: fs(12) }}>Índice de realismo do dia</Text>
+                <Text style={{ color: colors.success, fontWeight: '800', fontSize: fs(16) }}>
+                  {realism}%
+                </Text>
+              </View>
+
+              <CustomButton title="Próximo: lacunas do dia" onPress={() => setStep(2)} />
             </View>
           ) : null}
 
           {step === 2 ? (
-            <View style={styles.body}>
-              <Text style={[styles.title, { color: colors.textPrimary, fontSize: fs(19) }]}>
-                2. Como foi sua precisão hoje
+            <View style={{ gap: 12 }}>
+              <Text style={[styles.bodyText, { color: colors.textSecondary, fontSize: fs(13) }]}>
+                Sobrou algum espaço em branco no seu dia que vale registrar?
               </Text>
-              <View style={[styles.scoreBox, { backgroundColor: colors.background, borderColor: colors.border }]}>
-                <Text style={[styles.scoreNum, { color: colors.success, fontSize: fs(38) }]}>{realism}%</Text>
-                <Text style={[styles.desc, { color: colors.textSecondary, fontSize: fs(13), textAlign: 'center' }]}>
-                  Tempo real anotado: {formatMinutes(totalReal)} em {blocks.length} atividade(s).
-                </Text>
+
+              {gaps.length === 0 ? (
+                <View style={[styles.emptyGap, { backgroundColor: colors.background, borderColor: colors.border }]}>
+                  <Text style={{ color: colors.textSecondary, fontSize: fs(13), textAlign: 'center' }}>
+                    Nenhuma lacuna em aberto detectada nessa janela.
+                  </Text>
+                </View>
+              ) : (
+                <ScrollView style={{ maxHeight: 190 }} contentContainerStyle={{ gap: 8 }}>
+                  {gaps.map((gap) => (
+                    <TouchableOpacity
+                      key={gap.id}
+                      onPress={() => {
+                        resetAndClose();
+                        onFillGap(gap);
+                      }}
+                      style={[styles.gapRow, { backgroundColor: colors.background, borderColor: colors.border }]}
+                    >
+                      <View>
+                        <Text style={{ color: colors.textPrimary, fontWeight: '700', fontSize: fs(13) }}>
+                          {gap.start} às {gap.end} ({formatMinutes(gap.durationMinutes)})
+                        </Text>
+                        <Text style={{ color: colors.textSecondary, fontSize: fs(11) }}>
+                          Toque para registrar o que aconteceu aqui
+                        </Text>
+                      </View>
+                      <Ionicons name="add-circle-outline" size={20} color={colors.warning} />
+                    </TouchableOpacity>
+                  ))}
+                </ScrollView>
+              )}
+
+              <View style={{ flexDirection: 'row', gap: 10 }}>
+                <CustomButton title="Voltar" variant="outline" onPress={() => setStep(1)} style={{ flex: 1 }} />
+                <CustomButton title="Próximo" onPress={() => setStep(3)} style={{ flex: 1 }} />
               </View>
-              <CustomButton title="Ir pro fechamento" onPress={() => setStep(3)} />
             </View>
           ) : null}
 
           {step === 3 ? (
-            <View style={styles.body}>
-              <Text style={[styles.title, { color: colors.textPrimary, fontSize: fs(19) }]}>
-                3. Mover pendências pra amanhã
-              </Text>
-              <Text style={[styles.desc, { color: colors.textSecondary, fontSize: fs(13) }]}>
-                {unfinished.length > 0
-                  ? `Você tem ${unfinished.length} atividade(s) planejada(s) que não foram feitas. Quer passar todas pra amanhã em 1 toque?`
-                  : 'Você não deixou nenhuma atividade pendente pra trás!'}
+            <View style={{ gap: 12 }}>
+              <Text style={[styles.bodyText, { color: colors.textSecondary, fontSize: fs(13) }]}>
+                Você tem{' '}
+                <Text style={{ color: colors.textPrimary, fontWeight: '700' }}>
+                  {unfinishedBlocks.length} atividade(s)
+                </Text>{' '}
+                não concluída(s) neste dia. Deseja mover para o dia seguinte?
               </Text>
 
-              {unfinished.length > 0 && migratedCount === null ? (
+              {unfinishedBlocks.length > 0 ? (
                 <CustomButton
-                  title={`Mover ${unfinished.length} atividade(s) pra amanhã`}
-                  variant="outline"
+                  title={migrating ? 'Movendo...' : 'Mover pendentes para o próximo dia'}
                   onPress={handleMigrate}
+                  loading={migrating}
                 />
               ) : null}
 
-              {migratedCount !== null ? (
-                <Text style={{ color: colors.success, fontWeight: '700', fontSize: fs(13) }}>
-                  Pronto! {migratedCount} atividade(s) enviada(s) para amanhã.
-                </Text>
-              ) : null}
-
-              <CustomButton title="Encerrar o dia" onPress={resetAndClose} />
+              <CustomButton
+                title="Encerrar o dia"
+                variant={unfinishedBlocks.length > 0 ? 'outline' : 'primary'}
+                onPress={() => {
+                  onFinishRitual?.();
+                  resetAndClose();
+                }}
+              />
             </View>
           ) : null}
         </View>
@@ -123,12 +190,26 @@ export default function ShutdownRitualModal({
 
 const styles = StyleSheet.create({
   backdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.75)', justifyContent: 'flex-end' },
-  card: { borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 22, borderWidth: 1, gap: 14 },
-  topBar: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
-  stepTag: { fontWeight: '800', letterSpacing: 0.4 },
-  body: { gap: 14, paddingBottom: 12 },
+  card: { borderTopLeftRadius: 22, borderTopRightRadius: 22, padding: 20, borderWidth: 1, gap: 10 },
+  topRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   title: { fontWeight: '800' },
-  desc: { lineHeight: 20 },
-  scoreBox: { padding: 18, borderRadius: 14, borderWidth: 1, alignItems: 'center', gap: 6 },
-  scoreNum: { fontWeight: '900' },
+  stepLabel: { fontWeight: '700' },
+  bodyText: { lineHeight: 20 },
+  statBox: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
+  emptyGap: { padding: 16, borderRadius: 12, borderWidth: 1 },
+  gapRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    padding: 12,
+    borderRadius: 12,
+    borderWidth: 1,
+  },
 });

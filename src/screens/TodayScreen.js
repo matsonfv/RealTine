@@ -40,6 +40,7 @@ export default function TodayScreen({ navigation }) {
     scheduleSettings,
     migrateUnfinishedToTomorrow,
     applyRealisticTemplate,
+    completeShutdownRitual,
     syncing,
     initialLoading,
     refreshBlocks,
@@ -53,7 +54,6 @@ export default function TodayScreen({ navigation }) {
   const [shutdownOpen, setShutdownOpen] = useState(false);
   const [templateOpen, setTemplateOpen] = useState(false);
 
-  // Calcula totais focados sem somar horas duplicadas de atividades paralelas
   const totals = getFocusedTotals(selectedBlocks);
   const realism = calculateRealismIndex(selectedBlocks);
   const overplannedMinutes = totals.planned - scheduleSettings.dailyLimitMinutes;
@@ -69,7 +69,6 @@ export default function TodayScreen({ navigation }) {
     [blocks, scheduleSettings.dailyLimitMinutes]
   );
 
-  // Abre check-in rapido (energia + humor + motivo se houve desvio) ao parar o cronometro
   async function handleStopTimer(blockId) {
     const result = await stopTimer(blockId);
     if (result?.block) {
@@ -108,7 +107,6 @@ export default function TodayScreen({ navigation }) {
           </TouchableOpacity>
 
           <View style={styles.headerActions}>
-            {/* Botao Dia Ideal Baseado na Realidade */}
             <TouchableOpacity
               style={[styles.iconBtn, { backgroundColor: colors.surface, borderColor: colors.border }]}
               onPress={() => setTemplateOpen(true)}
@@ -261,6 +259,7 @@ export default function TodayScreen({ navigation }) {
             })
           }
           onMigrateUnfinished={() => migrateUnfinishedToTomorrow(selectedDate)}
+          onFinishRitual={() => completeShutdownRitual(selectedDate)}
           onClose={() => setShutdownOpen(false)}
         />
       </AnimatedScreen>

@@ -1,371 +1,421 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { isSupabaseConfigured, supabase } from '../services/supabase';
 import { useAuth } from './AuthContext';
-import { storageService } from '../services/storageService';
-import { isSupabaseConfigured, supabase } from '../services/supabaseClient';
-import { addDaysISO, generateUUID, getBlockDivergence, getTodayISO } from '../utils/helpers';
-
-const DEFAULT_SCHEDULE = {
-  dayStartHour: '07:00',
-  dayEndHour: '23:00',
-  dailyLimitMinutes: 480, // 8h produtivas realistas
-};
+import { addDaysISO, generateUUID, getTodayISO, sortBlocksByTime } from '../utils/helpers';
+import { syncRoutineNotifications } from '../services/notificationService';
+import { fetchGoogleCalendarEvents } from '../services/calendarService';
 
 const RoutineContext = createContext({});
+
+const DEFAULT_SCHEDULE = {
+  dayStartHour: 6,
+  dayEndHour: 23,
+  dailyLimitMinutes: 480,
+};
 
 export function RoutineProvider({ children }) {
   const { user } = useAuth();
   const [blocks, setBlocks] = useState([]);
   const [selectedDate, setSelectedDate] = useState(getTodayISO());
-  const [activeCycle, setActiveCycle] = useState(null);
   const [scheduleSettings, setScheduleSettings] = useState(DEFAULT_SCHEDULE);
-  const [syncing, setSyncing] = useState(false);
+  const [notificationsEnabled, setNotificationsEnabled] = useState(true);
+  const [shutdownReminderHour, setShutdownReminderHour] = useState('21:30');
+  const [gcalIcsUrl, setGcalIcsUrl] = useState('');
+  const [shutdownDates, setShutdownDates] = useState([]);
   const [initialLoading, setInitialLoading] = useState(true);
+  const [syncing, setSyncing] = useState(false);
+
+  const storageKey = user?.id ? `@realtine:blocks:${user.id}` : '@realtine:blocks:guest';
+  const scheduleKey = user?.id ? `@realtine:schedule:${user.id}` : '@realtine:schedule:guest';
+  const shutdownsKey = user?.id ? `@realtine:shutdowns:${user.id}` : '@realtine:shutdowns:guest';
+
+  const persistLocalBlocks = useCallback(
+    async (nextBlocks) => {
+      try {
+        await AsyncStorage.setItem(storageKey, JSON.stringify(nextBlocks));
+      } catch (e) {
+        console.warn('Falha ao salvar cache local de rotina:', e);
+      }
+    },
+    [storageKey]
+  );
 
   const refreshBlocks = useCallback(async () => {
-    if (!user?.id) return;
-    setSyncing(true);
-    try {
-      if (isSupabaseConfigured && supabase) {
-        // Busca blocos, ciclo ativo e configuracoes de horario em paralelo
-        const [blocksRes, cycleRes, profileRes] = await Promise.all([
-          supabase
-            .from('routine_blocks')
-            .select('*')
-            .eq('user_id', user.id)
-            .order('planned_start', { ascending: true }),
-          supabase
-            .from('audit_cycles')
-            .select('*')
-            .eq('user_id', user.id)
-            .eq('status', 'active')
-            .order('created_at', { ascending: false })
-            .limit(1)
-            .maybeSingle(),
-          supabase
-            .from('profiles')
-            .select('day_start_hour, day_end_hour, daily_limit_minutes')
-            .eq('id', user.id)
-            .single(),
-        ]);
-
-        if (!blocksRes.error && blocksRes.data) {
-          setBlocks(blocksRes.data);
-          await storageService.saveBlocks(user.id, blocksRes.data);
-        }
-
-        if (!cycleRes.error) {
-          setActiveCycle(cycleRes.data || null);
-          await storageService.saveAuditCycle(user.id, cycleRes.data || null);
-        }
-
-        if (!profileRes.error && profileRes.data) {
-          const nextSchedule = {
-            dayStartHour: profileRes.data.day_start_hour || '07:00',
-            dayEndHour: profileRes.data.day_end_hour || '23:00',
-            dailyLimitMinutes: Number(profileRes.data.daily_limit_minutes) || 480,
-          };
-          setScheduleSettings(nextSchedule);
-          await storageService.saveScheduleSettings(user.id, nextSchedule);
-        }
-      } else {
-        const localBlocks = await storageService.loadBlocks(user.id);
-        setBlocks(localBlocks);
-      }
-    } catch (err) {
-      console.error('Erro ao sincronizar dados:', err);
-    } finally {
-      setSyncing(false);
-    }
-  }, [user?.id]);
-
-  useEffect(() => {
     if (!user?.id) {
       setBlocks([]);
-      setActiveCycle(null);
-      setScheduleSettings(DEFAULT_SCHEDULE);
+      setShutdownDates([]);
       setInitialLoading(false);
       return;
     }
 
-    let isMounted = true;
+    setSyncing(true);
+    let cachedBlocks = [];
+    let cachedShutdowns = [];
 
-    async function bootstrapData() {
-      setInitialLoading(true);
-      const [localBlocks, localCycle, localSchedule] = await Promise.all([
-        storageService.loadBlocks(user.id),
-        storageService.loadAuditCycle(user.id),
-        storageService.loadScheduleSettings(user.id),
+    try {
+      const [rawBlocks, rawSchedule, rawShutdowns] = await Promise.all([
+        AsyncStorage.getItem(storageKey),
+        AsyncStorage.getItem(scheduleKey),
+        AsyncStorage.getItem(shutdownsKey),
       ]);
 
-      if (isMounted) {
-        if (localBlocks.length > 0) setBlocks(localBlocks);
-        if (localCycle) setActiveCycle(localCycle);
-        if (localSchedule) setScheduleSettings(localSchedule);
-        if (localBlocks.length > 0) setInitialLoading(false);
+      if (rawBlocks) {
+        cachedBlocks = sortBlocksByTime(JSON.parse(rawBlocks));
+        setBlocks(cachedBlocks);
       }
-
-      await refreshBlocks();
-      if (isMounted) setInitialLoading(false);
+      if (rawSchedule) {
+        setScheduleSettings({ ...DEFAULT_SCHEDULE, ...JSON.parse(rawSchedule) });
+      }
+      if (rawShutdowns) {
+        cachedShutdowns = JSON.parse(rawShutdowns);
+        setShutdownDates(cachedShutdowns);
+      }
+    } catch (e) {
+      console.warn('Falha ao ler cache local:', e);
+    } finally {
+      setInitialLoading(false);
     }
 
-    bootstrapData();
-
-    if (!isSupabaseConfigured || !supabase) return;
-
-    const channel = supabase
-      .channel(`routine_blocks_${user.id}`)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'routine_blocks', filter: `user_id=eq.${user.id}` },
-        (payload) => {
-          setBlocks((prev) => {
-            let next = [...prev];
-            if (payload.eventType === 'INSERT') {
-              const exists = next.some((item) => item.id === payload.new.id);
-              next = exists ? next : [...next, payload.new];
-            } else if (payload.eventType === 'UPDATE') {
-              next = next.map((item) => (item.id === payload.new.id ? payload.new : item));
-            } else if (payload.eventType === 'DELETE') {
-              next = next.filter((item) => item.id !== payload.old.id);
-            }
-            next.sort((a, b) => (a.planned_start || '').localeCompare(b.planned_start || ''));
-            storageService.saveBlocks(user.id, next);
-            return next;
-          });
-        }
-      )
-      .subscribe();
-
-    return () => {
-      isMounted = false;
-      supabase.removeChannel(channel);
-    };
-  }, [user?.id, refreshBlocks]);
-
-  const shiftDate = useCallback((deltaDays) => {
-    setSelectedDate((prev) => addDaysISO(prev, deltaDays));
-  }, []);
-
-  const addBlock = useCallback(
-    async ({
-      title,
-      category = 'Estudo',
-      categoryColor = '#38BDF8',
-      date,
-      plannedStart = '08:00',
-      plannedMinutes = 30,
-      actualMinutes = 0,
-      isUnplanned = false,
-      deviationReason = null,
-      notes = '',
-      executionMode = 'focused',
-      energyLevel = null,
-      moodTag = null,
-    }) => {
-      if (!user?.id) return null;
-
-      const newBlock = {
-        id: generateUUID(),
-        user_id: user.id,
-        title: title.trim(),
-        category,
-        category_color: categoryColor,
-        date: date || selectedDate || getTodayISO(),
-        planned_start: plannedStart,
-        planned_minutes: isUnplanned ? 0 : Number(plannedMinutes) || 0,
-        actual_minutes: Number(actualMinutes) || 0,
-        status: isUnplanned ? 'unplanned' : Number(actualMinutes) > 0 ? 'completed' : 'planned',
-        timer_started_at: null,
-        deviation_reason: deviationReason,
-        notes: (notes || '').trim(),
-        updated_at: new Date().toISOString(),
-        execution_mode: executionMode,
-        energy_level: energyLevel,
-        mood_tag: moodTag,
-      };
-
-      setBlocks((prev) => {
-        const sorted = [...prev, newBlock].sort((a, b) =>
-          (a.planned_start || '').localeCompare(b.planned_start || '')
-        );
-        storageService.saveBlocks(user.id, sorted);
-        return sorted;
-      });
-
-      if (isSupabaseConfigured && supabase) {
-        const { error } = await supabase.from('routine_blocks').insert(newBlock);
-        if (error) console.error('Erro ao inserir bloco:', error.message);
-      }
-
-      return newBlock;
-    },
-    [user?.id, selectedDate]
-  );
-
-  const updateBlock = useCallback(
-    async (blockId, updates) => {
-      setBlocks((prev) => {
-        const updated = prev.map((b) =>
-          b.id === blockId ? { ...b, ...updates, updated_at: new Date().toISOString() } : b
-        );
-        updated.sort((a, b) => (a.planned_start || '').localeCompare(b.planned_start || ''));
-        if (user?.id) storageService.saveBlocks(user.id, updated);
-        return updated;
-      });
-
-      if (user?.id && isSupabaseConfigured && supabase) {
-        await supabase
+    if (isSupabaseConfigured && supabase) {
+      const [blocksRes, profileRes] = await Promise.all([
+        supabase
           .from('routine_blocks')
-          .update(updates)
-          .eq('id', blockId)
-          .eq('user_id', user.id);
-      }
-    },
-    [user?.id]
-  );
+          .select('*')
+          .eq('user_id', user.id)
+          .order('date', { ascending: true })
+          .order('planned_start', { ascending: true }),
+        supabase
+          .from('profiles')
+          .select(
+            'day_start_hour, day_end_hour, daily_limit_minutes, notifications_enabled, shutdown_reminder_hour, gcal_ics_url, shutdown_dates'
+          )
+          .eq('id', user.id)
+          .single(),
+      ]);
 
-  const deleteBlock = useCallback(
-    async (blockId) => {
-      setBlocks((prev) => {
-        const filtered = prev.filter((b) => b.id !== blockId);
-        if (user?.id) storageService.saveBlocks(user.id, filtered);
-        return filtered;
-      });
-
-      if (user?.id && isSupabaseConfigured && supabase) {
-        await supabase.from('routine_blocks').delete().eq('id', blockId).eq('user_id', user.id);
+      if (!blocksRes.error && Array.isArray(blocksRes.data)) {
+        const sorted = sortBlocksByTime(blocksRes.data);
+        setBlocks(sorted);
+        await persistLocalBlocks(sorted);
+      } else if (blocksRes.error) {
+        console.warn('Erro ao buscar blocos no Supabase:', blocksRes.error.message);
+        if (!cachedBlocks.length) setBlocks([]);
       }
-    },
-    [user?.id]
-  );
+
+      if (!profileRes.error && profileRes.data) {
+        const nextSchedule = {
+          dayStartHour: profileRes.data.day_start_hour ?? DEFAULT_SCHEDULE.dayStartHour,
+          dayEndHour: profileRes.data.day_end_hour ?? DEFAULT_SCHEDULE.dayEndHour,
+          dailyLimitMinutes: profileRes.data.daily_limit_minutes ?? DEFAULT_SCHEDULE.dailyLimitMinutes,
+        };
+        setScheduleSettings(nextSchedule);
+        await AsyncStorage.setItem(scheduleKey, JSON.stringify(nextSchedule));
+
+        setNotificationsEnabled(profileRes.data.notifications_enabled ?? true);
+        setShutdownReminderHour(profileRes.data.shutdown_reminder_hour || '21:30');
+        setGcalIcsUrl(profileRes.data.gcal_ics_url || '');
+
+        if (Array.isArray(profileRes.data.shutdown_dates)) {
+          setShutdownDates(profileRes.data.shutdown_dates);
+          await AsyncStorage.setItem(shutdownsKey, JSON.stringify(profileRes.data.shutdown_dates));
+        }
+      }
+    }
+
+    setSyncing(false);
+  }, [user?.id, storageKey, scheduleKey, shutdownsKey, persistLocalBlocks]);
+
+  useEffect(() => {
+    setInitialLoading(true);
+    setSelectedDate(getTodayISO());
+    refreshBlocks();
+  }, [refreshBlocks]);
+
+  useEffect(() => {
+    if (!user?.id) return;
+    syncRoutineNotifications({
+      blocks,
+      enabled: notificationsEnabled,
+      shutdownHour: shutdownReminderHour,
+    });
+  }, [user?.id, blocks, notificationsEnabled, shutdownReminderHour]);
+
+  function shiftDate(daysDelta) {
+    setSelectedDate((prev) => addDaysISO(prev, daysDelta));
+  }
+
+  async function updateScheduleSettings(nextValues) {
+    const merged = { ...scheduleSettings, ...nextValues };
+    setScheduleSettings(merged);
+    await AsyncStorage.setItem(scheduleKey, JSON.stringify(merged));
+
+    if (user?.id && isSupabaseConfigured && supabase) {
+      const { error } = await supabase
+        .from('profiles')
+        .update({
+          day_start_hour: merged.dayStartHour,
+          day_end_hour: merged.dayEndHour,
+          daily_limit_minutes: merged.dailyLimitMinutes,
+        })
+        .eq('id', user.id);
+
+      if (error) {
+        console.warn('Erro ao salvar janela da rotina no Supabase:', error.message);
+      }
+    }
+  }
+
+  async function updateNotificationSettings(enabled, reminderHour) {
+    setNotificationsEnabled(enabled);
+    setShutdownReminderHour(reminderHour);
+
+    if (user?.id && isSupabaseConfigured && supabase) {
+      const { error } = await supabase
+        .from('profiles')
+        .update({
+          notifications_enabled: enabled,
+          shutdown_reminder_hour: reminderHour,
+        })
+        .eq('id', user.id);
+
+      if (error) {
+        console.warn('Erro ao salvar preferências de notificação:', error.message);
+      }
+    }
+  }
+
+  async function importFromGoogleCalendar(icsUrl) {
+    if (!user?.id) return 0;
+    const cleanUrl = String(icsUrl || '').trim();
+    setGcalIcsUrl(cleanUrl);
+
+    if (isSupabaseConfigured && supabase) {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ gcal_ics_url: cleanUrl })
+        .eq('id', user.id);
+
+      if (error) {
+        console.warn('Erro ao salvar link do Google Calendar:', error.message);
+      }
+    }
+
+    const events = await fetchGoogleCalendarEvents(cleanUrl, 7);
+    let imported = 0;
+
+    for (const ev of events) {
+      const alreadyExists = blocks.some(
+        (b) =>
+          b.date === ev.date &&
+          b.planned_start === ev.plannedStart &&
+          String(b.title || '').toLowerCase() === ev.title.toLowerCase()
+      );
+      if (!alreadyExists) {
+        await addBlock(ev);
+        imported += 1;
+      }
+    }
+
+    return imported;
+  }
+
+  async function completeShutdownRitual(dateISO = selectedDate) {
+    if (!user?.id) return;
+    const next = Array.from(new Set([...shutdownDates, dateISO]));
+    setShutdownDates(next);
+    await AsyncStorage.setItem(shutdownsKey, JSON.stringify(next));
+
+    if (isSupabaseConfigured && supabase) {
+      const { error } = await supabase
+        .from('profiles')
+        .update({ shutdown_dates: next })
+        .eq('id', user.id);
+
+      if (error) {
+        console.warn('Erro ao salvar histórico do Ritual de Fechamento:', error.message);
+      }
+    }
+  }
+
+  async function addBlock({
+    title,
+    category,
+    categoryColor,
+    date = selectedDate,
+    plannedStart = '09:00',
+    plannedMinutes = 30,
+    actualMinutes = 0,
+    isUnplanned = false,
+    executionMode = 'focused',
+    energyLevel = null,
+    moodTag = null,
+    deviationReason = null,
+    notes = '',
+  }) {
+    if (!user?.id) return null;
+
+    const newBlock = {
+      id: generateUUID(),
+      user_id: user.id,
+      title: title.trim(),
+      category,
+      category_color: categoryColor,
+      date: date || getTodayISO(),
+      planned_start: plannedStart,
+      planned_minutes: isUnplanned ? 0 : Number(plannedMinutes) || 0,
+      actual_minutes: Number(actualMinutes) || 0,
+      status: Number(actualMinutes) > 0 ? 'completed' : 'planned',
+      is_unplanned: Boolean(isUnplanned),
+      execution_mode: executionMode === 'parallel' ? 'parallel' : 'focused',
+      energy_level: energyLevel,
+      mood_tag: moodTag || null,
+      deviation_reason: deviationReason || null,
+      notes: notes.trim(),
+      timer_started_at: null,
+      created_at: new Date().toISOString(),
+    };
+
+    const updated = sortBlocksByTime([newBlock, ...blocks]);
+    setBlocks(updated);
+    await persistLocalBlocks(updated);
+
+    if (isSupabaseConfigured && supabase) {
+      const { error } = await supabase.from('routine_blocks').insert(newBlock);
+      if (error) {
+        console.warn('Erro ao inserir bloco no Supabase:', error.message);
+      }
+    }
+
+    return newBlock;
+  }
+
+  async function updateBlock(blockId, changes) {
+    let updatedTarget = null;
+    const updated = sortBlocksByTime(
+      blocks.map((b) => {
+        if (b.id !== blockId) return b;
+        updatedTarget = { ...b, ...changes };
+        return updatedTarget;
+      })
+    );
+
+    setBlocks(updated);
+    await persistLocalBlocks(updated);
+
+    if (user?.id && isSupabaseConfigured && supabase && updatedTarget) {
+      const { error } = await supabase
+        .from('routine_blocks')
+        .update(changes)
+        .eq('id', blockId)
+        .eq('user_id', user.id);
+
+      if (error) {
+        console.warn('Erro ao atualizar bloco no Supabase:', error.message);
+      }
+    }
+
+    return updatedTarget;
+  }
+
+  async function deleteBlock(blockId) {
+    const updated = blocks.filter((b) => b.id !== blockId);
+    setBlocks(updated);
+    await persistLocalBlocks(updated);
+
+    if (user?.id && isSupabaseConfigured && supabase) {
+      const { error } = await supabase
+        .from('routine_blocks')
+        .delete()
+        .eq('id', blockId)
+        .eq('user_id', user.id);
+
+      if (error) {
+        console.warn('Erro ao excluir bloco no Supabase:', error.message);
+      }
+    }
+  }
 
   async function startTimer(blockId) {
-    const runningBlock = blocks.find((b) => b.status === 'running' && b.id !== blockId);
-    if (runningBlock) {
-      await stopTimer(runningBlock.id);
+    const nowIso = new Date().toISOString();
+    const updated = blocks.map((b) =>
+      b.id === blockId ? { ...b, status: 'running', timer_started_at: nowIso } : { ...b }
+    );
+    setBlocks(updated);
+    await persistLocalBlocks(updated);
+
+    if (user?.id && isSupabaseConfigured && supabase) {
+      await supabase
+        .from('routine_blocks')
+        .update({ status: 'running', timer_started_at: nowIso })
+        .eq('id', blockId)
+        .eq('user_id', user.id);
     }
-    await updateBlock(blockId, {
-      status: 'running',
-      timer_started_at: new Date().toISOString(),
-    });
   }
 
   async function stopTimer(blockId) {
     const target = blocks.find((b) => b.id === blockId);
-    if (!target || !target.timer_started_at) return null;
+    if (!target) return null;
 
-    const elapsedMs = Date.now() - new Date(target.timer_started_at).getTime();
-    const elapsedMinutes = Math.max(1, Math.round(elapsedMs / 60000));
-    const totalActual = (Number(target.actual_minutes) || 0) + elapsedMinutes;
+    let addedMinutes = 0;
+    if (target.timer_started_at) {
+      const elapsedMs = Date.now() - new Date(target.timer_started_at).getTime();
+      addedMinutes = Math.max(1, Math.round(elapsedMs / 60000));
+    }
 
-    const updates = {
-      actual_minutes: totalActual,
-      status: target.planned_minutes === 0 ? 'unplanned' : 'completed',
+    const nextActual = (Number(target.actual_minutes) || 0) + addedMinutes;
+    const finishedBlock = {
+      ...target,
+      actual_minutes: nextActual,
+      status: 'completed',
       timer_started_at: null,
     };
 
-    await updateBlock(blockId, updates);
-    const updatedBlock = { ...target, ...updates };
-    return { block: updatedBlock, divergence: getBlockDivergence(updatedBlock) };
-  }
+    const updated = blocks.map((b) => (b.id === blockId ? finishedBlock : b));
+    setBlocks(updated);
+    await persistLocalBlocks(updated);
 
-  // Inicia um novo Ciclo de Auditoria (3, 7 ou 14 dias)
-  async function startAuditCycle(durationDays = 7) {
-    if (!user?.id) return;
-    const start = getTodayISO();
-    const end = addDaysISO(start, durationDays - 1);
-
-    // Encerra ciclo anterior se houver
-    if (activeCycle?.id && isSupabaseConfigured && supabase) {
+    if (user?.id && isSupabaseConfigured && supabase) {
       await supabase
-        .from('audit_cycles')
-        .update({ status: 'completed' })
-        .eq('id', activeCycle.id)
-        .eq('user_id', user.id);
-    }
-
-    const newCycle = {
-      id: generateUUID(),
-      user_id: user.id,
-      duration_days: durationDays,
-      start_date: start,
-      end_date: end,
-      status: 'active',
-      created_at: new Date().toISOString(),
-    };
-
-    setActiveCycle(newCycle);
-    await storageService.saveAuditCycle(user.id, newCycle);
-
-    if (isSupabaseConfigured && supabase) {
-      await supabase.from('audit_cycles').insert(newCycle);
-    }
-  }
-
-  async function finishAuditCycle() {
-    if (!user?.id || !activeCycle) return;
-    const cycleId = activeCycle.id;
-    setActiveCycle(null);
-    await storageService.saveAuditCycle(user.id, null);
-
-    if (isSupabaseConfigured && supabase) {
-      await supabase
-        .from('audit_cycles')
-        .update({ status: 'completed' })
-        .eq('id', cycleId)
-        .eq('user_id', user.id);
-    }
-  }
-
-  // Salva janela horaria e limite diario realista do usuario
-  async function updateScheduleSettings(nextSettings) {
-    if (!user?.id) return;
-    const sanitized = {
-      dayStartHour: nextSettings.dayStartHour || '07:00',
-      dayEndHour: nextSettings.dayEndHour || '23:00',
-      dailyLimitMinutes: Math.max(60, Number(nextSettings.dailyLimitMinutes) || 480),
-    };
-
-    setScheduleSettings(sanitized);
-    await storageService.saveScheduleSettings(user.id, sanitized);
-
-    if (isSupabaseConfigured && supabase) {
-      await supabase
-        .from('profiles')
+        .from('routine_blocks')
         .update({
-          day_start_hour: sanitized.dayStartHour,
-          day_end_hour: sanitized.dayEndHour,
-          daily_limit_minutes: sanitized.dailyLimitMinutes,
+          actual_minutes: nextActual,
+          status: 'completed',
+          timer_started_at: null,
         })
-        .eq('id', user.id);
+        .eq('id', blockId)
+        .eq('user_id', user.id);
     }
+
+    return { block: finishedBlock, addedMinutes };
   }
 
-  // Ritual de Fechamento: migra blocos nao concluidos de um dia para o dia seguinte
-  async function migrateUnfinishedToTomorrow(fromDateISO) {
-    const targetDate = addDaysISO(fromDateISO, 1);
+  async function migrateUnfinishedToTomorrow(fromDateISO = selectedDate) {
+    const tomorrowISO = addDaysISO(fromDateISO, 1);
     const unfinished = blocks.filter(
-      (b) => b.date === fromDateISO && b.status === 'planned' && (Number(b.actual_minutes) || 0) === 0
+      (b) => b.date === fromDateISO && b.status !== 'completed' && !b.is_unplanned
     );
+
+    if (!unfinished.length) return 0;
 
     for (const item of unfinished) {
       await addBlock({
         title: item.title,
         category: item.category,
         categoryColor: item.category_color,
-        date: targetDate,
+        date: tomorrowISO,
         plannedStart: item.planned_start,
         plannedMinutes: item.planned_minutes,
         actualMinutes: 0,
         isUnplanned: false,
-        notes: item.notes ? `${item.notes} (Migrado)` : 'Migrado do fechamento do dia',
+        executionMode: item.execution_mode || 'focused',
+        notes: item.notes ? `${item.notes} (reagendado)` : 'Reagendado do dia anterior',
       });
     }
 
     return unfinished.length;
   }
 
-  // Aplica o template de "Dia Ideal Baseado na Sua Realidade" na data escolhida
   async function applyRealisticTemplate(templateItems = [], targetDateISO = selectedDate) {
     let created = 0;
     for (const item of templateItems) {
@@ -386,33 +436,44 @@ export function RoutineProvider({ children }) {
     return created;
   }
 
-  const todayBlocks = blocks.filter((b) => b.date === getTodayISO());
-  const selectedBlocks = blocks.filter((b) => b.date === selectedDate);
+  const selectedBlocks = useMemo(
+    () => sortBlocksByTime(blocks.filter((b) => b.date === selectedDate)),
+    [blocks, selectedDate]
+  );
+
+  const todayBlocks = useMemo(() => {
+    const today = getTodayISO();
+    return sortBlocksByTime(blocks.filter((b) => b.date === today));
+  }, [blocks]);
 
   return (
     <RoutineContext.Provider
       value={{
         blocks,
-        todayBlocks,
         selectedBlocks,
+        todayBlocks,
         selectedDate,
         setSelectedDate,
         shiftDate,
-        activeCycle,
-        startAuditCycle,
-        finishAuditCycle,
         scheduleSettings,
         updateScheduleSettings,
-        migrateUnfinishedToTomorrow,
-        applyRealisticTemplate,
-        syncing,
+        notificationsEnabled,
+        shutdownReminderHour,
+        gcalIcsUrl,
+        shutdownDates,
+        updateNotificationSettings,
+        importFromGoogleCalendar,
+        completeShutdownRitual,
         initialLoading,
+        syncing,
         refreshBlocks,
         addBlock,
         updateBlock,
         deleteBlock,
         startTimer,
         stopTimer,
+        migrateUnfinishedToTomorrow,
+        applyRealisticTemplate,
       }}
     >
       {children}
@@ -420,4 +481,6 @@ export function RoutineProvider({ children }) {
   );
 }
 
-export const useRoutine = () => useContext(RoutineContext);
+export function useRoutine() {
+  return useContext(RoutineContext);
+}

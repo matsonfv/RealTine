@@ -1,52 +1,63 @@
-import React, { useState } from 'react';
-import { RefreshControl, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { Alert, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Ionicons } from '@expo/vector-icons';
 import { useRoutine } from '../contexts/RoutineContext';
 import { useTheme } from '../contexts/ThemeContext';
+import { useAuth } from '../contexts/AuthContext';
 import {
   calculateRealismIndex,
-  diffDaysISO,
   filterBlocksByLastDays,
   formatMinutes,
   getCategoryAnalytics,
+  getEnergyByCategory,
   getPeriodHeatmap,
-  getTodayISO,
 } from '../utils/helpers';
-import AnimatedScreen from '../components/AnimatedScreen';
-import CleanLoader from '../components/CleanLoader';
-import { Alert } from 'react-native'; // adicione Alert aos imports do react-native
-import { useAuth } from '../contexts/AuthContext';
-import { getEnergyByCategory } from '../utils/helpers'; // adicione aos imports de helpers
+import { evaluateGamification } from '../utils/gamification';
 import { exportReportCSV, exportReportPDF } from '../services/exportService';
+import AnimatedScreen from '../components/AnimatedScreen';
+import PrecisionBadgesCard from '../components/PrecisionBadgesCard';
 import CustomButton from '../components/CustomButton';
 
-export default function InsightsScreen() {
-  const {
-    blocks,
-    activeCycle,
-    startAuditCycle,
-    finishAuditCycle,
-    syncing,
-    initialLoading,
-    refreshBlocks,
-  } = useRoutine();
-  const { colors, fs } = useTheme();
-  const [periodDays, setPeriodDays] = useState(7);
+const PERIOD_OPTIONS = [
+  { label: '3 dias', days: 3 },
+  { label: '7 dias', days: 7 },
+  { label: '14 dias', days: 14 },
+];
 
-  const periodBlocks = filterBlocksByLastDays(blocks, periodDays);
-  const realism = calculateRealismIndex(periodBlocks);
-  const categoryStats = getCategoryAnalytics(periodBlocks);
-  const heatmap = getPeriodHeatmap(periodBlocks);
+export default function InsightsScreen() {
+  const { blocks, shutdownDates } = useRoutine();
+  const { colors, fs } = useTheme();
   const { user } = useAuth();
+  const [periodDays, setPeriodDays] = useState(7);
   const [exporting, setExporting] = useState(false);
-  const energyStats = getEnergyByCategory(periodBlocks);
+
+  const periodBlocks = useMemo(() => filterBlocksByLastDays(blocks, periodDays), [blocks, periodDays]);
+  const realism = useMemo(() => calculateRealismIndex(periodBlocks), [periodBlocks]);
+  const categories = useMemo(() => getCategoryAnalytics(periodBlocks), [periodBlocks]);
+  const heatmap = useMemo(() => getPeriodHeatmap(periodBlocks), [periodBlocks]);
+  const energyStats = useMemo(() => getEnergyByCategory(periodBlocks), [periodBlocks]);
+  const gamification = useMemo(() => evaluateGamification(blocks, shutdownDates), [blocks, shutdownDates]);
+
+  const reasonStats = useMemo(() => {
+    const map = {};
+    periodBlocks.forEach((b) => {
+      if (b.deviation_reason) {
+        map[b.deviation_reason] = (map[b.deviation_reason] || 0) + 1;
+      }
+    });
+    return Object.entries(map)
+      .map(([reason, count]) => ({ reason, count }))
+      .sort((a, b) => b.count - a.count);
+  }, [periodBlocks]);
+
+  const maxHeatmapActual = Math.max(1, ...heatmap.map((h) => h.actual));
 
   async function handleExport(type) {
     if (!periodBlocks.length) {
       Alert.alert('Sem dados', `Não há registros nos últimos ${periodDays} dias para exportar.`);
       return;
     }
+
     setExporting(true);
     try {
       if (type === 'pdf') {
@@ -61,292 +72,208 @@ export default function InsightsScreen() {
     }
   }
 
-  // Ranking dos motivos de desvio
-  const reasonCounts = periodBlocks.reduce((acc, item) => {
-    if (item.deviation_reason) {
-      acc[item.deviation_reason] = (acc[item.deviation_reason] || 0) + 1;
-    }
-    return acc;
-  }, {});
-  const rankedReasons = Object.entries(reasonCounts).sort((a, b) => b[1] - a[1]);
-  const maxReasonCount = rankedReasons[0]?.[1] || 1;
-  const maxCatMins = Math.max(
-    ...categoryStats.map((c) => Math.max(c.planned, c.actual)),
-    1
-  );
-
-  // Progresso do Ciclo de Auditoria ativo
-  const cycleDay = activeCycle
-    ? Math.min(
-        activeCycle.duration_days,
-        Math.max(1, diffDaysISO(activeCycle.start_date, getTodayISO()) + 1)
-      )
-    : 0;
-  const cyclePercent = activeCycle ? Math.round((cycleDay / activeCycle.duration_days) * 100) : 0;
-
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: colors.background }]} edges={['top']}>
       <AnimatedScreen>
-        {initialLoading && blocks.length === 0 ? (
-          <CleanLoader label="Calculando seu resumo..." mode="fullscreen" />
-        ) : (
-          <ScrollView
-            contentContainerStyle={styles.content}
-            refreshControl={
-              <RefreshControl refreshing={syncing} onRefresh={refreshBlocks} tintColor={colors.primary} />
-            }
-          >
-            <View style={styles.topHeader}>
-              <View>
-                <Text style={[styles.title, { color: colors.textPrimary, fontSize: fs(25) }]}>Resumo</Text>
-                <Text style={[styles.subtitle, { color: colors.textSecondary, fontSize: fs(12) }]}>
-                  Diagnóstico real dos últimos {periodDays} dias
-                </Text>
-              </View>
+        <ScrollView contentContainerStyle={styles.container}>
+          <Text style={[styles.title, { color: colors.textPrimary, fontSize: fs(24) }]}>Resumo</Text>
+          <Text style={[styles.subtitle, { color: colors.textSecondary, fontSize: fs(13) }]}>
+            Auditoria entre o que você planejou e o que aconteceu de verdade.
+          </Text>
 
-              <View style={[styles.filterPill, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-                {[7, 30].map((d) => (
-                  <TouchableOpacity
-                    key={d}
-                    onPress={() => setPeriodDays(d)}
-                    style={[
-                      styles.filterBtn,
-                      periodDays === d && { backgroundColor: colors.primary },
-                    ]}
+          <View style={[styles.periodRow, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            {PERIOD_OPTIONS.map((opt) => {
+              const active = periodDays === opt.days;
+              return (
+                <TouchableOpacity
+                  key={opt.days}
+                  onPress={() => setPeriodDays(opt.days)}
+                  style={[styles.periodBtn, active && { backgroundColor: colors.primary }]}
+                >
+                  <Text
+                    style={{
+                      color: active ? '#FFFFFF' : colors.textSecondary,
+                      fontWeight: '700',
+                      fontSize: fs(12),
+                    }}
                   >
-                    <Text
-                      style={[
-                        styles.filterText,
-                        { color: periodDays === d ? '#FFF' : colors.textSecondary, fontSize: fs(12) },
-                      ]}
-                    >
-                      {d}d
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-
-            {/* Card: Ciclo de Auditoria (3, 7 ou 14 dias) */}
-            <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-              <View style={styles.cardRow}>
-                <Ionicons name="flag-outline" size={18} color={colors.primary} />
-                <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(15) }]}>
-                  Ciclo de Auditoria
-                </Text>
-              </View>
-
-              {activeCycle ? (
-                <View style={{ gap: 10 }}>
-                  <Text style={{ color: colors.textSecondary, fontSize: fs(13) }}>
-                    Dia <Text style={{ color: colors.textPrimary, fontWeight: '800' }}>{cycleDay}</Text> de{' '}
-                    {activeCycle.duration_days} • Realismo no período:{' '}
-                    <Text style={{ color: colors.success, fontWeight: '800' }}>{realism}%</Text>
+                    {opt.label}
                   </Text>
-                  <View style={[styles.track, { backgroundColor: colors.background }]}>
-                    <View style={[styles.fill, { width: `${cyclePercent}%`, backgroundColor: colors.primary }]} />
-                  </View>
-                  <TouchableOpacity onPress={finishAuditCycle}>
-                    <Text style={{ color: colors.textSecondary, fontSize: fs(12), fontWeight: '600' }}>
-                      Encerrar ciclo atual
-                    </Text>
-                  </TouchableOpacity>
-                </View>
-              ) : (
-                <View style={{ gap: 10 }}>
-                  <Text style={{ color: colors.textSecondary, fontSize: fs(13) }}>
-                    Escolha um período pra auditar sua rotina real sem pular dias:
-                  </Text>
-                  <View style={styles.cycleBtns}>
-                    {[3, 7, 14].map((days) => (
-                      <TouchableOpacity
-                        key={days}
-                        onPress={() => startAuditCycle(days)}
-                        style={[styles.cycleChip, { backgroundColor: colors.background, borderColor: colors.primary }]}
-                      >
-                        <Text style={{ color: colors.primary, fontWeight: '800', fontSize: fs(13) }}>
-                          {days} dias
-                        </Text>
-                      </TouchableOpacity>
-                    ))}
-                  </View>
-                </View>
-              )}
-            </View>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
 
-            {/* Grafico de Barras Agrupadas: Previsto vs Feito por Categoria */}
-            <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-              <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(15), marginBottom: 10 }]}>
-                Previsto vs. Feito por categoria
+          <View style={[styles.heroCard, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.heroLabel, { color: colors.textSecondary, fontSize: fs(12) }]}>
+              Índice de Realismo ({periodDays} dias)
+            </Text>
+            <Text style={[styles.heroScore, { color: colors.primary, fontSize: fs(42) }]}>{realism}%</Text>
+            <Text style={[styles.heroCaption, { color: colors.textSecondary, fontSize: fs(13) }]}>
+              {realism >= 80
+                ? 'Excelente calibração: suas estimativas estão bem próximas da vida real.'
+                : realism >= 55
+                ? 'Bom progresso: veja abaixo onde o tempo costuma estourar.'
+                : 'Seus planos estão otimistas demais. Use o histórico para ajustar.'}
+            </Text>
+          </View>
+
+          <PrecisionBadgesCard stats={gamification} />
+
+          <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(15), marginBottom: 12 }]}>
+              Previsto vs. Realizado por categoria
+            </Text>
+            {categories.length === 0 ? (
+              <Text style={{ color: colors.textSecondary, fontSize: fs(13) }}>
+                Sem dados suficientes neste ciclo ainda.
               </Text>
-              {categoryStats.length === 0 ? (
-                <Text style={{ color: colors.textSecondary, fontSize: fs(13) }}>
-                  Ainda não há dados nesses últimos {periodDays} dias.
-                </Text>
-              ) : (
-                categoryStats.map((cat) => (
-                  <View key={cat.name} style={styles.catRow}>
+            ) : (
+              categories.map((cat) => {
+                const maxVal = Math.max(cat.planned, cat.actual, 1);
+                return (
+                  <View key={cat.name} style={styles.catItem}>
                     <View style={styles.catHeader}>
-                      <Text style={{ color: colors.textPrimary, fontWeight: '700', fontSize: fs(13) }}>
+                      <Text style={{ color: colors.textPrimary, fontWeight: '700', fontSize: fs(14) }}>
                         {cat.name}
                       </Text>
-                      <Text style={{ color: colors.textSecondary, fontSize: fs(11) }}>
-                        {formatMinutes(cat.planned)} / {formatMinutes(cat.actual)}
+                      <Text style={{ color: colors.textSecondary, fontSize: fs(12) }}>
+                        {formatMinutes(cat.actual)} / {formatMinutes(cat.planned)}
                         {cat.factor ? ` (${cat.factor}x)` : ''}
                       </Text>
                     </View>
-                    <View style={styles.dualBars}>
-                      <View style={[styles.barBg, { backgroundColor: colors.background }]}>
-                        <View
-                          style={[
-                            styles.barValue,
-                            { width: `${Math.round((cat.planned / maxCatMins) * 100)}%`, backgroundColor: colors.planned },
-                          ]}
-                        />
-                      </View>
-                      <View style={[styles.barBg, { backgroundColor: colors.background }]}>
-                        <View
-                          style={[
-                            styles.barValue,
-                            { width: `${Math.round((cat.actual / maxCatMins) * 100)}%`, backgroundColor: colors.primary },
-                          ]}
-                        />
-                      </View>
-                    </View>
-                  </View>
-                ))
-              )}
-            </View>
-
-            {/* Mapa de Calor de Turnos Criticos */}
-            <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-              <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(15), marginBottom: 10 }]}>
-                Horários em que a rotina mais desanda
-              </Text>
-              <View style={styles.heatRow}>
-                {heatmap.map((p) => {
-                  const heatColor =
-                    p.rate >= 60 ? colors.danger : p.rate >= 30 ? colors.warning : colors.success;
-                  return (
-                    <View
-                      key={p.key}
-                      style={[
-                        styles.heatCell,
-                        { backgroundColor: `${heatColor}18`, borderColor: heatColor },
-                      ]}
-                    >
-                      <Text style={{ color: colors.textPrimary, fontWeight: '800', fontSize: fs(13) }}>
-                        {p.label}
-                      </Text>
-                      <Text style={{ color: colors.textSecondary, fontSize: fs(10) }}>{p.range}</Text>
-                      <Text style={{ color: heatColor, fontWeight: '900', fontSize: fs(18), marginTop: 4 }}>
-                        {p.rate}%
-                      </Text>
-                      <Text style={{ color: colors.textSecondary, fontSize: fs(10) }}>desvios</Text>
-                    </View>
-                  );
-                })}
-              </View>
-            </View>
-
-            {/* Ranking Visual dos Ladroes de Tempo */}
-            <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-              <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(15), marginBottom: 10 }]}>
-                Maiores ladrões de tempo
-              </Text>
-              {rankedReasons.length === 0 ? (
-                <Text style={{ color: colors.textSecondary, fontSize: fs(13) }}>
-                  Nenhum desvio anotado nesse período.
-                </Text>
-              ) : (
-                rankedReasons.map(([reason, count]) => (
-                  <View key={reason} style={{ marginBottom: 10 }}>
-                    <View style={styles.catHeader}>
-                      <Text style={{ color: colors.textPrimary, fontSize: fs(13) }}>{reason}</Text>
-                      <Text style={{ color: colors.primary, fontWeight: '800', fontSize: fs(13) }}>
-                        {count}x
-                      </Text>
-                    </View>
-                    <View style={[styles.barBg, { backgroundColor: colors.background, marginTop: 4 }]}>
+                    <View style={[styles.barBg, { backgroundColor: colors.background }]}>
                       <View
                         style={[
-                          styles.barValue,
-                          { width: `${Math.round((count / maxReasonCount) * 100)}%`, backgroundColor: colors.primary },
+                          styles.barFill,
+                          {
+                            width: `${Math.min(100, (cat.actual / maxVal) * 100)}%`,
+                            backgroundColor: cat.color,
+                          },
                         ]}
                       />
                     </View>
                   </View>
-                ))
-              )}
-            </View>
-            {/* Card: Energia x Categoria */}
-            <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-              <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(15), marginBottom: 10 }]}>
-                Energia × Categoria
-              </Text>
-              {energyStats.length === 0 ? (
-                <Text style={{ color: colors.textSecondary, fontSize: fs(13) }}>
-                  Marque seu nível de energia no check-in após encerrar atividades para descobrir o que te drena ou recarrega.
-                </Text>
-              ) : (
-                energyStats.map((item) => {
-                  const impactColor =
-                    item.avg >= 2.4 ? colors.success : item.avg >= 1.7 ? colors.warning : colors.danger;
-                  return (
+                );
+              })
+            )}
+          </View>
+
+          <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(15), marginBottom: 10 }]}>
+              Mapa de calor por turno ({periodDays} dias)
+            </Text>
+            {heatmap.map((slot) => {
+              const ratio = Math.min(1, slot.actual / maxHeatmapActual);
+              return (
+                <View key={slot.id} style={styles.heatRow}>
+                  <View style={{ width: 92 }}>
+                    <Text style={{ color: colors.textPrimary, fontWeight: '700', fontSize: fs(12) }}>
+                      {slot.label}
+                    </Text>
+                    <Text style={{ color: colors.textSecondary, fontSize: fs(10) }}>{slot.range}</Text>
+                  </View>
+                  <View style={[styles.heatTrack, { backgroundColor: colors.background }]}>
                     <View
-                      key={item.name}
-                      style={{
-                        flexDirection: 'row',
-                        justifyContent: 'space-between',
-                        alignItems: 'center',
-                        paddingVertical: 8,
-                        borderBottomWidth: 1,
-                        borderBottomColor: colors.border,
-                      }}
-                    >
-                      <View>
-                        <Text style={{ color: colors.textPrimary, fontWeight: '700', fontSize: fs(13) }}>
-                          {item.name}
-                        </Text>
-                        <Text style={{ color: colors.textSecondary, fontSize: fs(11) }}>
-                          Média {item.avg} / 3.0 ({item.count} check-ins)
-                        </Text>
-                      </View>
-                      <Text style={{ color: impactColor, fontWeight: '800', fontSize: fs(12) }}>
-                        {item.impact}
+                      style={[
+                        styles.heatFill,
+                        {
+                          width: `${Math.round(ratio * 100)}%`,
+                          backgroundColor:
+                            ratio > 0.75 ? colors.primary : ratio > 0.35 ? colors.planned : colors.success,
+                        },
+                      ]}
+                    />
+                  </View>
+                  <Text
+                    style={{
+                      width: 68,
+                      textAlign: 'right',
+                      color: colors.textPrimary,
+                      fontWeight: '700',
+                      fontSize: fs(12),
+                    }}
+                  >
+                    {formatMinutes(slot.actual)}
+                  </Text>
+                </View>
+              );
+            })}
+          </View>
+
+          <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(15), marginBottom: 10 }]}>
+              Maiores causas de desvio
+            </Text>
+            {reasonStats.length === 0 ? (
+              <Text style={{ color: colors.textSecondary, fontSize: fs(13) }}>
+                Nenhum motivo registrado neste período.
+              </Text>
+            ) : (
+              reasonStats.map((r) => (
+                <View key={r.reason} style={styles.reasonRow}>
+                  <Text style={{ color: colors.textPrimary, fontSize: fs(13), flex: 1 }}>{r.reason}</Text>
+                  <Text style={{ color: colors.primary, fontWeight: '800', fontSize: fs(13) }}>{r.count}x</Text>
+                </View>
+              ))
+            )}
+          </View>
+
+          <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(15), marginBottom: 10 }]}>
+              Energia × Categoria
+            </Text>
+            {energyStats.length === 0 ? (
+              <Text style={{ color: colors.textSecondary, fontSize: fs(13) }}>
+                Marque seu nível de energia no check-in após encerrar atividades para descobrir o que te drena ou recarrega.
+              </Text>
+            ) : (
+              energyStats.map((item) => {
+                const impactColor =
+                  item.avg >= 2.4 ? colors.success : item.avg >= 1.7 ? colors.warning : colors.danger;
+                return (
+                  <View key={item.name} style={styles.energyRow}>
+                    <View>
+                      <Text style={{ color: colors.textPrimary, fontWeight: '700', fontSize: fs(13) }}>
+                        {item.name}
+                      </Text>
+                      <Text style={{ color: colors.textSecondary, fontSize: fs(11) }}>
+                        Média {item.avg} / 3.0 ({item.count} check-ins)
                       </Text>
                     </View>
-                  );
-                })
-              )}
-            </View>
+                    <Text style={{ color: impactColor, fontWeight: '800', fontSize: fs(12) }}>
+                      {item.impact}
+                    </Text>
+                  </View>
+                );
+              })
+            )}
+          </View>
 
-            {/* Card: Exportacao PDF e CSV */}
-            <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-              <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(15), marginBottom: 6 }]}>
-                Exportar auditoria ({periodDays} dias)
-              </Text>
-              <Text style={{ color: colors.textSecondary, fontSize: fs(12), marginBottom: 12 }}>
-                Gere um relatório visual em PDF ou baixe sua planilha CSV para backup.
-              </Text>
-              <View style={{ flexDirection: 'row', gap: 10 }}>
-                <CustomButton
-                  title="Exportar PDF"
-                  onPress={() => handleExport('pdf')}
-                  loading={exporting}
-                  style={{ flex: 1 }}
-                />
-                <CustomButton
-                  title="Exportar CSV"
-                  variant="outline"
-                  onPress={() => handleExport('csv')}
-                  disabled={exporting}
-                  style={{ flex: 1 }}
-                />
-              </View>
+          <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+            <Text style={[styles.sectionTitle, { color: colors.textPrimary, fontSize: fs(15), marginBottom: 6 }]}>
+              Exportar auditoria ({periodDays} dias)
+            </Text>
+            <Text style={{ color: colors.textSecondary, fontSize: fs(12), marginBottom: 12 }}>
+              Gere um relatório visual em PDF ou baixe sua planilha CSV para backup.
+            </Text>
+            <View style={{ flexDirection: 'row', gap: 10 }}>
+              <CustomButton
+                title="Exportar PDF"
+                onPress={() => handleExport('pdf')}
+                loading={exporting}
+                style={{ flex: 1 }}
+              />
+              <CustomButton
+                title="Exportar CSV"
+                variant="outline"
+                onPress={() => handleExport('csv')}
+                disabled={exporting}
+                style={{ flex: 1 }}
+              />
             </View>
-          </ScrollView>
-        )}
+          </View>
+        </ScrollView>
       </AnimatedScreen>
     </SafeAreaView>
   );
@@ -354,25 +281,35 @@ export default function InsightsScreen() {
 
 const styles = StyleSheet.create({
   safe: { flex: 1 },
-  content: { padding: 20, paddingBottom: 140, gap: 14 },
-  topHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  container: { padding: 20, gap: 16, paddingBottom: 130 },
   title: { fontWeight: '800' },
-  subtitle: { marginTop: 2 },
-  filterPill: { flexDirection: 'row', borderRadius: 10, borderWidth: 1, padding: 3 },
-  filterBtn: { paddingHorizontal: 10, paddingVertical: 5, borderRadius: 8 },
-  filterText: { fontWeight: '700' },
+  subtitle: { marginTop: -10 },
+  periodRow: {
+    flexDirection: 'row',
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 4,
+    gap: 4,
+  },
+  periodBtn: {
+    flex: 1,
+    paddingVertical: 8,
+    borderRadius: 9,
+    alignItems: 'center',
+  },
+  heroCard: { borderRadius: 16, padding: 20, borderWidth: 1, alignItems: 'center' },
+  heroLabel: { fontWeight: '600' },
+  heroScore: { fontWeight: '900', marginVertical: 6 },
+  heroCaption: { textAlign: 'center', lineHeight: 19 },
   card: { borderRadius: 16, padding: 16, borderWidth: 1 },
-  cardRow: { flexDirection: 'row', alignItems: 'center', gap: 7, marginBottom: 10 },
-  sectionTitle: { fontWeight: '800' },
-  track: { height: 8, borderRadius: 99, overflow: 'hidden' },
-  fill: { height: '100%', borderRadius: 99 },
-  cycleBtns: { flexDirection: 'row', gap: 8 },
-  cycleChip: { flex: 1, paddingVertical: 10, borderRadius: 10, borderWidth: 1, alignItems: 'center' },
-  catRow: { marginBottom: 12 },
-  catHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 5 },
-  dualBars: { gap: 4 },
-  barBg: { height: 7, borderRadius: 99, overflow: 'hidden' },
-  barValue: { height: '100%', borderRadius: 99 },
-  heatRow: { flexDirection: 'row', gap: 8 },
-  heatCell: { flex: 1, borderRadius: 12, borderWidth: 1, padding: 10, alignItems: 'center' },
+  sectionTitle: { fontWeight: '700' },
+  catItem: { marginBottom: 14 },
+  catHeader: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 6 },
+  barBg: { height: 8, borderRadius: 99, overflow: 'hidden' },
+  barFill: { height: '100%', borderRadius: 99 },
+  heatRow: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 10 },
+  heatTrack: { flex: 1, height: 10, borderRadius: 99, overflow: 'hidden' },
+  heatFill: { height: '100%', borderRadius: 99 },
+  reasonRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 8, borderBottomWidth: 0.5, borderBottomColor: '#252A34' },
+  energyRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: '#252A34' },
 });
