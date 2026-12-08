@@ -18,6 +18,7 @@ export const DEVIATION_REASONS = [
   'Terminei antes do previsto',
 ];
 
+
 // Niveis de energia (1 = drenou, 2 = neutro, 3 = recarregou)
 export const ENERGY_LEVELS = [
   { value: 1, label: 'Baixa', icon: 'battery-dead-outline', color: '#EF4444' },
