@@ -22,6 +22,7 @@ import GapCard from '../components/GapCard';
 import AnimatedScreen from '../components/AnimatedScreen';
 import CleanLoader from '../components/CleanLoader';
 import DateSelector from '../components/DateSelector';
+import SyncErrorNotice from '../components/SyncErrorNotice';
 
 export default function CompareScreen({ navigation }) {
   // 1. Troca todayBlocks pelos dados da data selecionada + configuracao de janela horaria
@@ -32,6 +33,7 @@ export default function CompareScreen({ navigation }) {
     shiftDate,
     scheduleSettings,
     syncing,
+    syncError,
     initialLoading,
     refreshBlocks,
   } = useRoutine();
@@ -86,7 +88,15 @@ export default function CompareScreen({ navigation }) {
         style={[styles.rowCard, { backgroundColor: colors.surface, borderColor: colors.border }]}
         onPress={() => navigation.navigate('ActivityDetail', { blockId: block.id })}
       >
-        <View style={styles.colLeft}>
+        <View
+          style={[
+            styles.colLeft,
+            {
+              backgroundColor: `${colors.planned}12`,
+              borderColor: `${colors.planned}55`,
+            },
+          ]}
+        >
           <Text style={[styles.colTag, { color: colors.planned, fontSize: fs(10) }]}>
             PREVISTO • {block.planned_start}–{plannedEnd}
           </Text>
@@ -103,7 +113,15 @@ export default function CompareScreen({ navigation }) {
 
         <View style={[styles.verticalDivider, { backgroundColor: colors.border }]} />
 
-        <View style={styles.colRight}>
+        <View
+          style={[
+            styles.colRight,
+            {
+              backgroundColor: `${colors.primary}12`,
+              borderColor: `${colors.primary}55`,
+            },
+          ]}
+        >
           <Text style={[styles.colTag, { color: colors.primary, fontSize: fs(10) }]}>
             FEITO • {block.actual_minutes > 0 ? `${block.planned_start}–${actualEnd}` : '--:--'}
           </Text>
@@ -153,6 +171,8 @@ export default function CompareScreen({ navigation }) {
           onNext={() => shiftDate(1)}
           onToday={() => setSelectedDate(getTodayISO())}
         />
+
+        <SyncErrorNotice message={syncError} />
 
         {initialLoading && selectedBlocks.length === 0 ? (
           <CleanLoader label="Montando seu espelho..." mode="fullscreen" />
@@ -205,8 +225,8 @@ const styles = StyleSheet.create({
   },
   list: { paddingHorizontal: 20, paddingBottom: 140, flexGrow: 1 },
   rowCard: { flexDirection: 'row', borderRadius: 14, padding: 14, marginBottom: 12, borderWidth: 1 },
-  colLeft: { flex: 1, paddingRight: 10 },
-  colRight: { flex: 1, paddingLeft: 10 },
+  colLeft: { flex: 1, padding: 10, borderRadius: 10, borderWidth: 1 },
+  colRight: { flex: 1, padding: 10, borderRadius: 10, borderWidth: 1 },
   verticalDivider: { width: 1 },
   colTag: { fontWeight: '800', marginBottom: 4 },
   blockTitle: { fontWeight: '700', marginBottom: 8 },

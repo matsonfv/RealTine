@@ -10,25 +10,22 @@ export default function ActivityCard({ item, onPress, onStartTimer, onStopTimer 
   const { colors, fs } = useTheme();
   const isRunning = item.status === 'running' && !!item.timer_started_at;
   const isParallel = (item.execution_mode || 'focused') === 'parallel';
-  const [liveSeconds, setLiveSeconds] = useState(0);
+  const isAtPlannedLimit =
+    item.status === 'completed' &&
+    Number(item.planned_minutes) > 0 &&
+    Number(item.actual_minutes) >= Number(item.planned_minutes);
+  const [clockNow, setClockNow] = useState(0);
 
   useEffect(() => {
-    if (!isRunning) {
-      setLiveSeconds(0);
-      return;
-    }
-
-    const computeElapsed = () => {
-      const started = new Date(item.timer_started_at).getTime();
-      const baseSeconds = (Number(item.actual_minutes) || 0) * 60;
-      const diffSeconds = Math.max(0, Math.floor((Date.now() - started) / 1000));
-      setLiveSeconds(baseSeconds + diffSeconds);
-    };
-
-    computeElapsed();
-    const interval = setInterval(computeElapsed, 1000);
+    if (!isRunning) return undefined;
+    const interval = setInterval(() => setClockNow(Date.now()), 1000);
     return () => clearInterval(interval);
-  }, [isRunning, item.timer_started_at, item.actual_minutes]);
+  }, [isRunning]);
+
+  const liveSeconds = isRunning
+    ? (Number(item.actual_minutes) || 0) * 60 +
+      Math.max(0, Math.floor((clockNow - new Date(item.timer_started_at).getTime()) / 1000))
+    : 0;
 
   const divergence = getBlockDivergence(item);
   const energyInfo = ENERGY_LEVELS.find((e) => e.value === Number(item.energy_level));
@@ -70,12 +67,17 @@ export default function ActivityCard({ item, onPress, onStartTimer, onStopTimer 
 
         <TouchableOpacity
           onPress={() => (isRunning ? onStopTimer(item.id) : onStartTimer(item.id))}
+          disabled={isAtPlannedLimit}
           style={[
             styles.timerBtn,
-            { backgroundColor: isRunning ? colors.primary : colors.surfaceLight },
+            { backgroundColor: isRunning ? colors.primary : colors.surfaceLight, opacity: isAtPlannedLimit ? 0.65 : 1 },
           ]}
         >
-          <Ionicons name={isRunning ? 'stop' : 'play'} size={16} color={colors.textPrimary} />
+          <Ionicons
+            name={isRunning ? 'stop' : isAtPlannedLimit ? 'checkmark' : 'play'}
+            size={16}
+            color={colors.textPrimary}
+          />
         </TouchableOpacity>
       </View>
 

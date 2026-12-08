@@ -29,6 +29,7 @@ import CleanLoader from '../components/CleanLoader';
 import DateSelector from '../components/DateSelector';
 import ShutdownRitualModal from '../components/ShutdownRitualModal';
 import RealisticTemplateModal from '../components/RealisticTemplateModal';
+import SyncErrorNotice from '../components/SyncErrorNotice';
 
 export default function TodayScreen({ navigation }) {
   const {
@@ -42,6 +43,7 @@ export default function TodayScreen({ navigation }) {
     applyRealisticTemplate,
     completeShutdownRitual,
     syncing,
+    syncError,
     initialLoading,
     refreshBlocks,
     startTimer,
@@ -140,6 +142,8 @@ export default function TodayScreen({ navigation }) {
           onNext={() => shiftDate(1)}
           onToday={() => setSelectedDate(getTodayISO())}
         />
+
+        <SyncErrorNotice message={syncError} />
 
         {overplannedMinutes > 0 ? (
           <View

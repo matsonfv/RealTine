@@ -5,6 +5,8 @@ const tineKey = (userId) => `@realtine:tine_chat:${userId}`;
 const cycleKey = (userId) => `@realtine:cycle:${userId}`;
 const scheduleKey = (userId) => `@realtine:schedule:${userId}`;
 const prefsKey = (userId) => `@realtine:prefs:${userId}`;
+const shutdownsKey = (userId) => `@realtine:shutdowns:${userId}`;
+const recurrencesKey = (userId) => `@realtine:recurrences:${userId}`;
 
 export const storageService = {
   async saveBlocks(userId, blocks) {
@@ -15,6 +17,17 @@ export const storageService = {
   async loadBlocks(userId) {
     if (!userId) return [];
     const raw = await AsyncStorage.getItem(blocksKey(userId));
+    return raw ? JSON.parse(raw) : [];
+  },
+
+  async saveRecurrences(userId, recurrences) {
+    if (!userId) return;
+    await AsyncStorage.setItem(recurrencesKey(userId), JSON.stringify(recurrences));
+  },
+
+  async loadRecurrences(userId) {
+    if (!userId) return [];
+    const raw = await AsyncStorage.getItem(recurrencesKey(userId));
     return raw ? JSON.parse(raw) : [];
   },
 
@@ -58,7 +71,13 @@ export const storageService = {
   // Limpa APENAS o cache sincronizavel da rotina (preserva historico local da Tine!)
   async clearRoutineCacheOnly(userId) {
     if (!userId) return;
-    await AsyncStorage.multiRemove([blocksKey(userId), cycleKey(userId), scheduleKey(userId)]);
+    await AsyncStorage.multiRemove([
+      blocksKey(userId),
+      recurrencesKey(userId),
+      cycleKey(userId),
+      scheduleKey(userId),
+      shutdownsKey(userId),
+    ]);
   },
 
   // Limpeza explicita do historico da Tine
@@ -73,9 +92,11 @@ export const storageService = {
     await AsyncStorage.multiRemove([
       blocksKey(userId),
       tineKey(userId),
+      recurrencesKey(userId),
       cycleKey(userId),
       scheduleKey(userId),
       prefsKey(userId),
+      shutdownsKey(userId),
     ]);
   },
 };

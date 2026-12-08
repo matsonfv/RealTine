@@ -15,14 +15,14 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
 import { useAuth } from '../contexts/AuthContext';
-import { useTheme, ACCENT_THEMES, AVATAR_ICONS, FONT_SCALE_OPTIONS } from '../contexts/ThemeContext';
+import { useTheme, THEME_PRESETS, AVATAR_ICONS, FONT_SCALE_OPTIONS } from '../contexts/ThemeContext';
 import { useRoutine } from '../contexts/RoutineContext';
 import CustomButton from '../components/CustomButton';
 import AnimatedScreen from '../components/AnimatedScreen';
 
 export default function ProfileScreen() {
-  const { user, signOut, deleteAccountWithPassword } = useAuth();
-  const { colors, accentId, setAccentId, avatar, setAvatar, fontScale, setFontScale, fs } = useTheme();
+  const { user, signOut, deleteAccount } = useAuth();
+  const { colors, accentColor, avatar, fontScale, fs, saveAllPreferences } = useTheme();
   const {
     scheduleSettings,
     updateScheduleSettings,
@@ -36,7 +36,7 @@ export default function ProfileScreen() {
   const displayName = user?.user_metadata?.display_name || 'Usuário RealTine';
   const email = user?.email || 'sem-email@realtine.app';
 
-  const [draftAccentId, setDraftAccentId] = useState(accentId);
+  const [draftAccentColor, setDraftAccentColor] = useState(accentColor);
   const [draftAvatar, setDraftAvatar] = useState(avatar);
   const [draftFontScale, setDraftFontScale] = useState(fontScale);
   const [startHour, setStartHour] = useState(String(scheduleSettings.dayStartHour));
@@ -52,7 +52,7 @@ export default function ProfileScreen() {
   const [deleting, setDeleting] = useState(false);
 
   useEffect(() => {
-    setDraftAccentId(accentId);
+    setDraftAccentColor(accentColor);
     setDraftAvatar(avatar);
     setDraftFontScale(fontScale);
     setStartHour(String(scheduleSettings.dayStartHour));
@@ -62,7 +62,7 @@ export default function ProfileScreen() {
     setNotifHour(shutdownReminderHour);
     setIcsInput(gcalIcsUrl);
   }, [
-    accentId,
+    accentColor,
     avatar,
     fontScale,
     scheduleSettings,
@@ -71,7 +71,8 @@ export default function ProfileScreen() {
     gcalIcsUrl,
   ]);
 
-  const activeDraftAccent = ACCENT_THEMES.find((t) => t.id === draftAccentId) || ACCENT_THEMES[0];
+  const activeDraftAccent =
+    THEME_PRESETS.find((theme) => theme.hex === draftAccentColor) || THEME_PRESETS[0];
 
   async function pickPhotoFromGallery() {
     const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
@@ -97,9 +98,11 @@ export default function ProfileScreen() {
     const parsedEnd = Math.max(parsedStart + 1, Math.min(24, Number(endHour) || 23));
     const parsedLimit = Math.max(30, Math.min(960, Number(dailyLimit) || 480));
 
-    setAccentId(draftAccentId);
-    await setAvatar(draftAvatar);
-    setFontScale(draftFontScale);
+    await saveAllPreferences({
+      nextColor: draftAccentColor,
+      nextAvatar: draftAvatar,
+      nextFontScale: draftFontScale,
+    });
     await updateScheduleSettings({
       dayStartHour: parsedStart,
       dayEndHour: parsedEnd,
@@ -139,7 +142,7 @@ export default function ProfileScreen() {
     }
 
     setDeleting(true);
-    const { error } = await deleteAccountWithPassword(confirmPassword);
+    const { error } = await deleteAccount(confirmPassword);
     setDeleting(false);
 
     if (error) {
@@ -162,16 +165,16 @@ export default function ProfileScreen() {
             {draftAvatar.type === 'photo' ? (
               <Image
                 source={{ uri: draftAvatar.value }}
-                style={[styles.avatarLargeImg, { borderColor: activeDraftAccent.primary }]}
+                style={[styles.avatarLargeImg, { borderColor: activeDraftAccent.hex }]}
               />
             ) : (
               <View
                 style={[
                   styles.avatarLargeBox,
-                  { backgroundColor: colors.surfaceLight, borderColor: activeDraftAccent.primary },
+                  { backgroundColor: colors.surfaceLight, borderColor: activeDraftAccent.hex },
                 ]}
               >
-                <Ionicons name={draftAvatar.value} size={34} color={activeDraftAccent.primary} />
+                <Ionicons name={draftAvatar.value} size={34} color={activeDraftAccent.hex} />
               </View>
             )}
             <View style={{ flex: 1 }}>
@@ -191,11 +194,11 @@ export default function ProfileScreen() {
                   styles.photoBtn,
                   {
                     backgroundColor: colors.background,
-                    borderColor: draftAvatar.type === 'photo' ? activeDraftAccent.primary : colors.border,
+                    borderColor: draftAvatar.type === 'photo' ? activeDraftAccent.hex : colors.border,
                   },
                 ]}
               >
-                <Ionicons name="camera-outline" size={20} color={activeDraftAccent.primary} />
+                <Ionicons name="camera-outline" size={20} color={activeDraftAccent.hex} />
                 <Text style={{ color: colors.textPrimary, fontSize: fs(12), fontWeight: '700' }}>
                   Foto
                 </Text>
@@ -211,14 +214,14 @@ export default function ProfileScreen() {
                       styles.iconChoice,
                       {
                         backgroundColor: colors.background,
-                        borderColor: selected ? activeDraftAccent.primary : colors.border,
+                        borderColor: selected ? activeDraftAccent.hex : colors.border,
                       },
                     ]}
                   >
                     <Ionicons
                       name={iconName}
                       size={20}
-                      color={selected ? activeDraftAccent.primary : colors.textSecondary}
+                      color={selected ? activeDraftAccent.hex : colors.textSecondary}
                     />
                   </TouchableOpacity>
                 );
@@ -231,21 +234,21 @@ export default function ProfileScreen() {
               Cor de destaque do app
             </Text>
             <View style={styles.themeGrid}>
-              {ACCENT_THEMES.map((theme) => {
-                const active = theme.id === draftAccentId;
+              {THEME_PRESETS.map((theme) => {
+                const active = theme.hex === draftAccentColor;
                 return (
                   <TouchableOpacity
-                    key={theme.id}
-                    onPress={() => setDraftAccentId(theme.id)}
+                    key={theme.hex}
+                    onPress={() => setDraftAccentColor(theme.hex)}
                     style={[
                       styles.themeChip,
                       {
                         backgroundColor: colors.background,
-                        borderColor: active ? theme.primary : colors.border,
+                        borderColor: active ? theme.hex : colors.border,
                       },
                     ]}
                   >
-                    <View style={[styles.swatch, { backgroundColor: theme.primary }]} />
+                    <View style={[styles.swatch, { backgroundColor: theme.hex }]} />
                     <Text
                       style={{
                         color: active ? colors.textPrimary : colors.textSecondary,
@@ -267,22 +270,22 @@ export default function ProfileScreen() {
             </Text>
             <View style={styles.fontRow}>
               {FONT_SCALE_OPTIONS.map((opt) => {
-                const active = Math.abs(draftFontScale - opt.scale) < 0.01;
+                const active = Math.abs(draftFontScale - opt.value) < 0.01;
                 return (
                   <TouchableOpacity
-                    key={opt.id}
-                    onPress={() => setDraftFontScale(opt.scale)}
+                    key={opt.value}
+                    onPress={() => setDraftFontScale(opt.value)}
                     style={[
                       styles.fontChip,
                       {
-                        backgroundColor: active ? `${activeDraftAccent.primary}22` : colors.background,
-                        borderColor: active ? activeDraftAccent.primary : colors.border,
+                        backgroundColor: active ? `${activeDraftAccent.hex}22` : colors.background,
+                        borderColor: active ? activeDraftAccent.hex : colors.border,
                       },
                     ]}
                   >
                     <Text
                       style={{
-                        color: active ? activeDraftAccent.primary : colors.textPrimary,
+                        color: active ? activeDraftAccent.hex : colors.textPrimary,
                         fontWeight: '700',
                         fontSize: fs(13),
                       }}
@@ -356,7 +359,7 @@ export default function ProfileScreen() {
               <Switch
                 value={notifOn}
                 onValueChange={setNotifOn}
-                trackColor={{ false: colors.border, true: activeDraftAccent.primary }}
+                trackColor={{ false: colors.border, true: activeDraftAccent.hex }}
               />
             </View>
             {notifOn ? (

@@ -66,7 +66,13 @@ export function formatSecondsClock(totalSeconds = 0) {
 }
 
 export function timeToMinutes(timeStr = '08:00') {
-  const match = String(timeStr).match(/^(\d{1,2}):(\d{2})\$/);
+  const value = String(timeStr).trim();
+  if (/^\d{1,2}$/.test(value)) {
+    const hour = Number(value);
+    return hour >= 0 && hour <= 23 ? hour * 60 : 480;
+  }
+
+  const match = value.match(/^(\d{1,2}):(\d{2})$/);
   if (!match) return 480;
   const h = Math.min(23, Math.max(0, Number(match[1])));
   const m = Math.min(59, Math.max(0, Number(match[2])));
@@ -78,6 +84,13 @@ export function minutesToTime(totalMinutes = 0) {
   const h = Math.floor(clamped / 60);
   const m = clamped % 60;
   return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function sortBlocksByTime(blocks = []) {
+  return [...blocks].sort((a, b) => {
+    const dateOrder = String(a.date || '').localeCompare(String(b.date || ''));
+    return dateOrder || timeToMinutes(a.planned_start) - timeToMinutes(b.planned_start);
+  });
 }
 
 export function getBlockDivergence(block) {
