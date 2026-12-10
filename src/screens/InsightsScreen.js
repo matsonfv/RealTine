@@ -166,7 +166,7 @@ export default function InsightsScreen() {
             {heatmap.map((slot) => {
               const ratio = Math.min(1, slot.actual / maxHeatmapActual);
               return (
-                <View key={slot.id} style={styles.heatRow}>
+                <View key={slot.key} style={styles.heatRow}>
                   <View style={{ width: 92 }}>
                     <Text style={{ color: colors.textPrimary, fontWeight: '700', fontSize: fs(12) }}>
                       {slot.label}
