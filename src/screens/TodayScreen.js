@@ -235,6 +235,7 @@ export default function TodayScreen({ navigation }) {
         )}
 
         <DeviationModal
+          key={`${checkinBlock?.id || ''}:${checkinBlock?.energy_level || ''}:${checkinBlock?.mood_tag || ''}:${checkinBlock?.deviation_reason || ''}`}
           visible={!!checkinBlock}
           block={checkinBlock}
           onSaveCheckin={handleSaveCheckin}

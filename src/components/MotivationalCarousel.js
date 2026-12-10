@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Animated, Easing, StyleSheet, View } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
 
@@ -13,8 +13,8 @@ const PHRASES = [
 export default function MotivationalCarousel({ intervalMs = 3600 }) {
   const { colors, fs } = useTheme();
   const [index, setIndex] = useState(0);
-  const translateX = useRef(new Animated.Value(28)).current;
-  const opacity = useRef(new Animated.Value(0)).current;
+  const [translateX] = useState(() => new Animated.Value(28));
+  const [opacity] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
     translateX.setValue(28);

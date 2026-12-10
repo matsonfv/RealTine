@@ -116,7 +116,7 @@ export function ThemeProvider({ children }) {
           .eq('id', user.id);
       }
     },
-    [accentColor, avatar, fontScale, prefsKey, user?.id]
+    [accentColor, avatar, fontScale, prefsKey, user]
   );
 
   // Helper global para escalar qualquer tamanho de fonte proporcionalmente

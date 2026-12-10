@@ -2,8 +2,8 @@ import React from 'react';
 import { Image, StyleSheet, View } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
 
-// Certifique-se de salvar a imagem gerada em: RealTine/assets/tine-avatar.png
-const TINE_CHIBI_IMG = require('../../assets/tine-avatar.png');
+// Certifique-se de salvar a imagem gerada em: RealTine/assets/tine-avatar.jpg
+const TINE_CHIBI_IMG = require('../../assets/tine-avatar.jpg');
 
 export default function TineAvatar({ size = 28, showBorder = true }) {
   const { colors } = useTheme();

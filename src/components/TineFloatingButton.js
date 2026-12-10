@@ -1,13 +1,13 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Animated, Easing, Pressable, StyleSheet, View } from 'react-native';
 import { useTheme } from '../contexts/ThemeContext';
 import TineAvatar from './TineAvatar';
 
 export default function TineFloatingButton({ onPress }) {
   const { colors } = useTheme();
-  const pressScale = useRef(new Animated.Value(1)).current;
-  const wave1 = useRef(new Animated.Value(0)).current;
-  const wave2 = useRef(new Animated.Value(0)).current;
+  const [pressScale] = useState(() => new Animated.Value(1));
+  const [wave1] = useState(() => new Animated.Value(0));
+  const [wave2] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
     const createWave = (anim, delay) =>

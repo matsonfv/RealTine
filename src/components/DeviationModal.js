@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import { Modal, ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { DEVIATION_REASONS, ENERGY_LEVELS, MOOD_TAGS } from '../data/defaultData';
@@ -8,17 +8,9 @@ import CustomButton from './CustomButton';
 
 export default function DeviationModal({ visible, block, onSaveCheckin, onClose }) {
   const { colors, fs } = useTheme();
-  const [energy, setEnergy] = useState(null);
-  const [mood, setMood] = useState('');
-  const [reason, setReason] = useState('');
-
-  useEffect(() => {
-    if (block) {
-      setEnergy(block.energy_level || null);
-      setMood(block.mood_tag || '');
-      setReason(block.deviation_reason || '');
-    }
-  }, [block]);
+  const [energy, setEnergy] = useState(block?.energy_level || null);
+  const [mood, setMood] = useState(block?.mood_tag || '');
+  const [reason, setReason] = useState(block?.deviation_reason || '');
 
   if (!block) return null;
 

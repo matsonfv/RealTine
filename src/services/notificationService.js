@@ -1,5 +1,6 @@
 import { Platform } from 'react-native';
 import * as Notifications from 'expo-notifications';
+import { AndroidImportance } from 'expo-notifications';
 import { getTodayISO, timeToMinutes } from '../utils/helpers';
 
 // Exibe banner e som mesmo se o app estiver aberto
@@ -18,7 +19,7 @@ export async function requestNotificationPermission() {
     if (Platform.OS === 'android') {
       await Notifications.setNotificationChannelAsync('realtine-checkins', {
         name: 'Check-ins RealTine',
-        importance: Notifications.AndroidImportance.HIGH,
+        importance: AndroidImportance.HIGH,
         vibrationPattern: [0, 200, 120, 200],
         lightColor: '#FF6B00',
       });

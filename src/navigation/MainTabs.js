@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Animated, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import { Ionicons } from '@expo/vector-icons';
@@ -17,9 +17,9 @@ function CenterTodayButton({ onPress, accessibilityState }) {
   const { colors, fs } = useTheme();
   const focused = accessibilityState?.selected;
 
-  const scale = useRef(new Animated.Value(focused ? 1.06 : 1)).current;
-  const haloOpacity = useRef(new Animated.Value(focused ? 1 : 0)).current;
-  const haloScale = useRef(new Animated.Value(focused ? 1.18 : 0.9)).current;
+  const [scale] = useState(() => new Animated.Value(focused ? 1.06 : 1));
+  const [haloOpacity] = useState(() => new Animated.Value(focused ? 1 : 0));
+  const [haloScale] = useState(() => new Animated.Value(focused ? 1.18 : 0.9));
 
   useEffect(() => {
     if (focused) {

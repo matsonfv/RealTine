@@ -1,16 +1,16 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Animated, Dimensions, Easing, StyleSheet, View } from 'react-native';
 
 const { width, height } = Dimensions.get('window');
 const MAX_SCALE = Math.ceil((Math.hypot(width, height) / 24) * 1.2);
 
 export default function SplashIntro({ onFinish }) {
-  const logoOpacity = useRef(new Animated.Value(0)).current;
-  const logoScale = useRef(new Animated.Value(0.84)).current;
-  const logoTranslateY = useRef(new Animated.Value(14)).current;
+  const [logoOpacity] = useState(() => new Animated.Value(0));
+  const [logoScale] = useState(() => new Animated.Value(0.84));
+  const [logoTranslateY] = useState(() => new Animated.Value(14));
 
-  const dotOpacity = useRef(new Animated.Value(0)).current;
-  const dotScale = useRef(new Animated.Value(0.1)).current;
+  const [dotOpacity] = useState(() => new Animated.Value(0));
+  const [dotScale] = useState(() => new Animated.Value(0.1));
 
   useEffect(() => {
     let animation = null;

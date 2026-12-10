@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Animated, Dimensions, Easing, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import Svg, { Circle, Defs, Pattern, RadialGradient, Rect, Stop } from 'react-native-svg';
@@ -10,7 +10,7 @@ const BEAM_HEIGHT = Math.round(height * 0.62);
 
 export default function TechGridBackground() {
   const { colors } = useTheme();
-  const breath = useRef(new Animated.Value(0)).current;
+  const [breath] = useState(() => new Animated.Value(0));
 
   useEffect(() => {
     const loop = Animated.loop(

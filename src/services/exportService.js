@@ -1,6 +1,6 @@
 import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
-import * as FileSystem from 'expo-file-system';
+import { File, Paths } from 'expo-file-system';
 import {
   calculateRealismIndex,
   formatMinutes,
@@ -9,20 +9,11 @@ import {
   getTodayISO,
 } from '../utils/helpers';
 
-// Helper compativel com Expo SDK classico e novo (Paths/File)
 async function writeCacheFile(filename, content) {
-  if (FileSystem.Paths && FileSystem.File) {
-    const file = new FileSystem.File(FileSystem.Paths.cache, filename);
-    file.create({ overwrite: true });
-    file.write(content);
-    return file.uri;
-  }
-
-  const uri = `${FileSystem.cacheDirectory}${filename}`;
-  await FileSystem.writeAsStringAsync(uri, content, {
-    encoding: FileSystem.EncodingType?.UTF8 || 'utf8',
-  });
-  return uri;
+  const file = new File(Paths.cache, filename);
+  file.create({ overwrite: true });
+  await file.write(content);
+  return file.uri;
 }
 
 // Escapa celulas CSV com ponto e virgula (padrao Excel PT-BR)

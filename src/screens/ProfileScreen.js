@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import {
   Alert,
   Image,
@@ -21,17 +21,47 @@ import CustomButton from '../components/CustomButton';
 import AnimatedScreen from '../components/AnimatedScreen';
 
 export default function ProfileScreen() {
-  const { user, signOut, deleteAccount } = useAuth();
-  const { colors, accentColor, avatar, fontScale, fs, saveAllPreferences } = useTheme();
+  const auth = useAuth();
+  const theme = useTheme();
+  const routine = useRoutine();
+  const {
+    accentColor,
+    avatar,
+    fontScale,
+  } = theme;
   const {
     scheduleSettings,
-    updateScheduleSettings,
     notificationsEnabled,
     shutdownReminderHour,
     gcalIcsUrl,
+  } = routine;
+  const draftKey = JSON.stringify([
+    accentColor,
+    avatar,
+    fontScale,
+    scheduleSettings.dayStartHour,
+    scheduleSettings.dayEndHour,
+    scheduleSettings.dailyLimitMinutes,
+    notificationsEnabled,
+    shutdownReminderHour,
+    gcalIcsUrl,
+  ]);
+
+  return <ProfileScreenForm key={draftKey} auth={auth} theme={theme} routine={routine} />;
+}
+
+function ProfileScreenForm({ auth, theme, routine }) {
+  const { user, signOut, deleteAccount } = auth;
+  const { colors, accentColor, avatar, fontScale, fs, saveAllPreferences } = theme;
+  const {
+    scheduleSettings,
+    notificationsEnabled,
+    shutdownReminderHour,
+    gcalIcsUrl,
+    updateScheduleSettings,
     updateNotificationSettings,
     importFromGoogleCalendar,
-  } = useRoutine();
+  } = routine;
 
   const displayName = user?.user_metadata?.display_name || 'Usuário RealTine';
   const email = user?.email || 'sem-email@realtine.app';
@@ -50,26 +80,6 @@ export default function ProfileScreen() {
   const [deleteModalVisible, setDeleteModalVisible] = useState(false);
   const [confirmPassword, setConfirmPassword] = useState('');
   const [deleting, setDeleting] = useState(false);
-
-  useEffect(() => {
-    setDraftAccentColor(accentColor);
-    setDraftAvatar(avatar);
-    setDraftFontScale(fontScale);
-    setStartHour(String(scheduleSettings.dayStartHour));
-    setEndHour(String(scheduleSettings.dayEndHour));
-    setDailyLimit(String(scheduleSettings.dailyLimitMinutes));
-    setNotifOn(notificationsEnabled);
-    setNotifHour(shutdownReminderHour);
-    setIcsInput(gcalIcsUrl);
-  }, [
-    accentColor,
-    avatar,
-    fontScale,
-    scheduleSettings,
-    notificationsEnabled,
-    shutdownReminderHour,
-    gcalIcsUrl,
-  ]);
 
   const activeDraftAccent =
     THEME_PRESETS.find((theme) => theme.hex === draftAccentColor) || THEME_PRESETS[0];
